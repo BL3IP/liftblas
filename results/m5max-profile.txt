@@ -1,0 +1,9 @@
+# written by liftblas-calibrate, rates in flop/s, costs in s and s per byte
+device = Apple M5 Max (G17C B1), driver 6863063
+cpu_rate = 2.836e+12
+gpu_rate = 1.432e+13
+call_cost = 0.0001457
+in_cost = 1.393e-11
+out_cost = 1.313e-11
+start_cost = 0.01577
+margin = 1.10

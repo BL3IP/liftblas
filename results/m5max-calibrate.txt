@@ -1,0 +1,36 @@
+# model: Apple MacBook Pro (14-inch, M5 Max, 2026)
+# kernel: 7.4.0-m5dev-scaler
+# driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64
+# CPU library: OpenBLAS 0.3.34 with patches that are not in a release, sha256 ee2a88d7d078e16e
+# LiftBLAS: 4e751d7
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 16 ms
+# Apple M5 Max (G17C B1), driver 6863063
+# start 16 ms, median of 9 turns
+      m       n       k     cpu ms     gpu ms   cpu GF/s   gpu GF/s  factor  model ms  goes to
+    256     256     256      0.095      0.145        353        231    0.65     0.159  CPU
+    512     512     512      0.128      0.204       2103       1314    0.62     0.207  CPU
+    768     768     768      0.419      0.350       2161       2587    1.20     0.306  CPU
+   1024    1024    1024      0.999      0.496       2149       4330    2.02     0.468  GPU
+   1536    1536    1536      3.078      1.372       2355       5283    2.24     1.039  GPU
+   2048    2048    2048      7.433      2.362       2311       7274    3.15     2.033  GPU
+   3000    3000    3000     21.206      5.436       2546       9934    3.90     5.391  GPU
+   4096    4096    4096     58.944     11.956       2332      11496    4.93    12.491  GPU
+   6000    6000    6000    160.713     34.095       2688      12670    4.71    36.206  GPU
+   8192    8192    8192    407.248     82.857       2700      13270    4.92    87.906  GPU
+   4096    4096     128      1.705      1.542       2519       2785    1.11     1.385  CPU
+   4096    4096     256      3.029      1.889       2836       4547    1.60     1.743  GPU
+   4096    4096     512      6.089      2.557       2822       6718    2.38     2.460  GPU
+   8192    8192     256     12.259      5.184       2803       6628    2.36     6.301  GPU
+   4096     128    4096      1.836      1.310       2340       3279    1.40     1.437  CPU
+   4096     256    4096      3.397      1.689       2529       5087    2.01     1.794  GPU
+   4096     512    4096      6.417      2.429       2677       7074    2.64     2.507  GPU
+    128    4096    4096      1.833      1.340       2344       3206    1.37     1.437  CPU
+    256    4096    4096      3.393      1.735       2532       4952    1.96     1.794  GPU
+    512    4096    4096      6.650      2.490       2583       6899    2.67     2.507  GPU
+  16384     512     512      3.252      1.703       2641       5045    1.91     1.668  GPU
+    512     512   16384      4.229      2.248       2031       3821    1.88     1.694  GPU
+# longest job on the GPU: 17.7 ms
+# rule (at least 1.1 times faster on the GPU, or it stays on the CPU): kept
+# written to /var/tmp/w-lift/profile
+# fans after the run: 7.4.0-m5dev-scaler: the kernel controls the fans, now 7829 and 7821 rpm
+# kernel messages (doorbell refused, fail-stop) since the start of the system: 0

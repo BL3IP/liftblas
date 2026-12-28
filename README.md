@@ -4,7 +4,103 @@ LiftBLAS runs the large FP32 matrix products (SGEMM) of a Linux program on the G
 
 It was made for the Apple M5 Max under Linux, where the GPU has matrix units that no BLAS library used.
 
-@RESULTS@
+## Results
+
+One computer: Apple MacBook Pro (14-inch, M5 Max, 2026), kernel 7.4.0-m5dev-scaler, Vulkan driver from mesa-aurora 27.0.0, FP32 only. Fans under kernel control and already near 7800 rpm. Whole calls with everything included, median of 9 turns, CPU and GPU alternating:
+
+| Product | Fedora's OpenBLAS 0.3.34, ms | patched OpenBLAS, ms | GPU, ms | faster than Fedora's | faster than patched |
+|---|---|---|---|---|---|
+| 1536 x 1536 | 5.2 | 2.8 | 1.4 to 1.5 | 3.4 times | 2.1 times |
+| 2048 x 2048 | 12.3 | 6.6 | 2.3 to 2.7 | 4.6 times | 2.8 times |
+| 4096 x 4096 | 97.2 | 51.8 | 11.9 to 12.2 | 8.0 times | 4.3 times |
+| 8192 x 8192 | 854.2 | 400.5 | 82.7 to 83.0 | 10.3 times | 4.8 times |
+
+**Fedora's OpenBLAS is what people have. The patched one is the fairer measure of the GPU**: it uses the CPU of the M5 better, but its patches are not in a release. The highest rate was 13.3 TFLOPS, at 8192.
+
+With the built-in numbers the GPU gets square products from 1536 on, and flat ones such as 4096 x 4096 x 256. Among the measured shapes, 1024 and below stay on the CPU. Every measured shape that goes to the GPU was at least 1.1 times faster there, against both libraries. Small sizes vary: at 1024 the GPU reached between 2.6 and 4.6 TFLOPS in three runs.
+
+The same in a NumPy program (`a @ b`, Fedora's BLAS, one run each):
+
+| Products | without LiftBLAS | with LiftBLAS |
+|---|---|---|
+| 200 of 1024 x 1024 | 0.736 s | 0.801 s, all on the CPU, see "Cost" below |
+| 60 of 2048 x 2048 | 1.344 s | 0.769 s, the first ones on the CPU, until the start of Vulkan pays |
+| 20 of 4096 x 4096 | 2.939 s | 0.251 s |
+| 6 of 8192 x 8192 | 7.429 s | 0.512 s |
+
+<details><summary>All shapes against Fedora's OpenBLAS</summary>
+
+model: Apple MacBook Pro (14-inch, M5 Max, 2026)  
+kernel: 7.4.0-m5dev-scaler  
+driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64  
+CPU library: openblas-openmp-0.3.34-1.fc45.aarch64, sha256 60bf5e9c5c9dfc98  
+LiftBLAS: 4e751d7  
+
+| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
+|---|---|---|---|---|---|---|
+| 256 x 256 x 256 | 0.06 | 0.24 | 0.53 | 0.14 | 0.26 | CPU |
+| 512 x 512 x 512 | 0.28 | 0.19 | 0.94 | 1.42 | 1.51 | CPU |
+| 768 x 768 x 768 | 0.70 | 0.31 | 1.29 | 2.95 | 2.28 | CPU |
+| 1024 x 1024 x 1024 | 1.82 | 0.82 | 1.18 | 2.63 | 2.23 | CPU |
+| 1536 x 1536 x 1536 | 5.21 | 1.52 | 1.39 | 4.78 | 3.44 | GPU |
+| 2048 x 2048 x 2048 | 12.26 | 2.69 | 1.40 | 6.39 | 4.56 | GPU |
+| 3000 x 3000 x 3000 | 38.85 | 5.65 | 1.39 | 9.56 | 6.88 | GPU |
+| 4096 x 4096 x 4096 | 97.25 | 12.21 | 1.41 | 11.26 | 7.97 | GPU |
+| 6000 x 6000 x 6000 | 298.22 | 34.48 | 1.45 | 12.53 | 8.65 | GPU |
+| 8192 x 8192 x 8192 | 854.18 | 83.01 | 1.29 | 13.24 | 10.29 | GPU |
+| 4096 x 4096 x 128 | 9.21 | 1.95 | 0.47 | 2.21 | 4.73 | CPU |
+| 4096 x 4096 x 256 | 17.30 | 2.38 | 0.50 | 3.61 | 7.27 | GPU |
+| 4096 x 4096 x 512 | 29.79 | 3.04 | 0.58 | 5.65 | 9.80 | GPU |
+| 8192 x 8192 x 256 | 54.58 | 5.88 | 0.63 | 5.84 | 9.28 | GPU |
+| 4096 x 128 x 4096 | 9.18 | 1.81 | 0.47 | 2.37 | 5.06 | CPU |
+| 4096 x 256 x 4096 | 78.50 | 3.10 | 0.11 | 2.77 | 25.33 | GPU |
+| 4096 x 512 x 4096 | 37.44 | 2.99 | 0.46 | 5.74 | 12.51 | GPU |
+| 128 x 4096 x 4096 | 8.91 | 1.89 | 0.48 | 2.28 | 4.72 | CPU |
+| 256 x 4096 x 4096 | 15.02 | 1.99 | 0.57 | 4.31 | 7.54 | GPU |
+| 512 x 4096 x 4096 | 32.42 | 2.98 | 0.53 | 5.77 | 10.88 | GPU |
+| 16384 x 512 x 512 | 15.04 | 2.08 | 0.57 | 4.13 | 7.24 | GPU |
+| 512 x 512 x 16384 | 18.04 | 3.29 | 0.48 | 2.61 | 5.48 | GPU |
+
+The CPU time of 4096 x 256 x 4096 is far off its neighbours. Do not take the factor of that line for a gain of the GPU.
+
+</details>
+
+<details><summary>All shapes against the patched OpenBLAS</summary>
+
+model: Apple MacBook Pro (14-inch, M5 Max, 2026)  
+kernel: 7.4.0-m5dev-scaler  
+driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64  
+CPU library: OpenBLAS 0.3.34 with patches that are not in a release, sha256 ee2a88d7d078e16e  
+LiftBLAS: 4e751d7  
+
+| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
+|---|---|---|---|---|---|---|
+| 256 x 256 x 256 | 0.02 | 0.23 | 1.48 | 0.14 | 0.10 | CPU |
+| 512 x 512 x 512 | 0.13 | 0.18 | 2.11 | 1.50 | 0.71 | CPU |
+| 768 x 768 x 768 | 0.34 | 0.32 | 2.69 | 2.86 | 1.06 | CPU |
+| 1024 x 1024 x 1024 | 0.78 | 0.47 | 2.75 | 4.60 | 1.67 | CPU |
+| 1536 x 1536 x 1536 | 2.81 | 1.35 | 2.58 | 5.37 | 2.08 | GPU |
+| 2048 x 2048 x 2048 | 6.60 | 2.33 | 2.60 | 7.38 | 2.84 | GPU |
+| 3000 x 3000 x 3000 | 21.13 | 5.53 | 2.56 | 9.77 | 3.82 | GPU |
+| 4096 x 4096 x 4096 | 51.82 | 11.90 | 2.65 | 11.55 | 4.35 | GPU |
+| 6000 x 6000 x 6000 | 163.42 | 34.06 | 2.64 | 12.68 | 4.80 | GPU |
+| 8192 x 8192 x 8192 | 400.45 | 82.75 | 2.75 | 13.29 | 4.84 | GPU |
+| 4096 x 4096 x 128 | 1.69 | 1.54 | 2.54 | 2.79 | 1.10 | CPU |
+| 4096 x 4096 x 256 | 3.19 | 1.87 | 2.69 | 4.59 | 1.70 | GPU |
+| 4096 x 4096 x 512 | 6.02 | 2.51 | 2.85 | 6.83 | 2.39 | GPU |
+| 8192 x 8192 x 256 | 12.49 | 5.40 | 2.75 | 6.36 | 2.31 | GPU |
+| 4096 x 128 x 4096 | 1.85 | 1.35 | 2.33 | 3.18 | 1.37 | CPU |
+| 4096 x 256 x 4096 | 3.39 | 1.62 | 2.54 | 5.30 | 2.09 | GPU |
+| 4096 x 512 x 4096 | 6.52 | 2.42 | 2.63 | 7.10 | 2.70 | GPU |
+| 128 x 4096 x 4096 | 1.91 | 1.38 | 2.25 | 3.12 | 1.39 | CPU |
+| 256 x 4096 x 4096 | 3.40 | 1.73 | 2.53 | 4.97 | 1.96 | GPU |
+| 512 x 4096 x 4096 | 6.63 | 2.50 | 2.59 | 6.88 | 2.65 | GPU |
+| 16384 x 512 x 512 | 3.36 | 1.62 | 2.56 | 5.29 | 2.07 | GPU |
+| 512 x 512 x 16384 | 4.54 | 2.21 | 1.89 | 3.88 | 2.05 | GPU |
+
+</details>
+
+The raw files are in `results/`, made by `tools/measure.sh`, `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns them into the long tables.
 
 ## Use
 
@@ -44,7 +140,7 @@ Starting Vulkan takes longer than many products. So the first products stay on t
 
 1. A and B are made visible to the GPU without a copy, if the driver allows it. If not, for example for a file that is mapped read-only, they are copied.
 2. One shader packs op(A) and op(B) into panels in GPU memory. It covers all transposes, both storage orders and all leading dimensions.
-3. A second shader multiplies the panels with the matrix units. Work is submitted in pieces of about 10 ms, because the desktop uses the same GPU. On the M5 Max, 3 of 663 pieces took 11 to 16 ms by the GPU's own clock, all others 11 ms or less.
+3. A second shader multiplies the panels with the matrix units. Work is submitted in pieces of about 10 ms, because the desktop uses the same GPU. On the M5 Max, 3 of 663 pieces took 11 to 16 ms by the GPU's own clock, all others 11 ms or less. That came from a test build whose output is not in `results/`. In the runs of the tables the CPU timed the longest piece at 12.6 to 23.9 ms.
 4. The result lands in memory of LiftBLAS. When all of it is there, CPU threads compute C = beta C + alpha T.
 
 **The GPU never writes into memory of the program.** After any failure (no memory, lost device, timeout) C is unchanged and the CPU does the product. If the result does not fit into the memory limit, C is written in blocks of whole columns, each one after its part is complete. The CPU then does only the columns that are left.
@@ -70,7 +166,7 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names
 - **Repeatability.** The same product with the same memory limit gives the same bits on the same GPU. But the first large products of a program run on the CPU and later ones on the GPU, so two equal products in one program can differ in the last digits.
 - **Subnormal numbers.** The M5 GPU treats numbers in A and B below 1.18e-38 as 0, and so it does with results of the product below that. OpenBLAS keeps them. Example: 1e-40 times 1e10 is 1e-30 on the CPU and 0 on the GPU. So the error of one product is below 1.18e-38 times the other factor, which matters only if that factor is huge. Subnormal numbers in C stay with beta = 1. A result of 0 can have the other sign (-0 instead of 0) if alpha is negative.
 - **NaN, Inf, overflow.** The tests find them in the same places as with OpenBLAS. alpha is applied to the finished sum, so a sum that overflows stays Inf even if alpha is small. OpenBLAS did the same in the test.
-- **Cost for products that stay on the CPU.** No difference was found: 200 NumPy products of 1024 x 1024 took 0.420 s without LiftBLAS and 0.432 s with it (medians of 9 alternating turns, single turns between 0.39 and 0.51 s). A cost of up to about 3 % cannot be ruled out by this.
+- **Cost for products that stay on the CPU.** No difference was found: 200 NumPy products of 1024 x 1024 took 0.520 s without LiftBLAS, 0.525 s with it switched off, and 0.514 s with it (medians of 9 alternating turns, single turns between 0.50 and 0.64 s). An earlier series, not in `results/`, gave 0.420, 0.429 and 0.432 s. So a cost of up to about 3 % cannot be ruled out.
 - **Power.** Not measured.
 - **Overlap.** BLAS forbids that C overlaps A or B. A program that does it anyway gets a wrong result from every library, and possibly a different wrong one from this library, above all when the CPU takes over in the middle.
 - **Threads.** Products of several threads run on the GPU one after the other. A thread waits for its turn, even if the CPU would have been faster than waiting.
@@ -85,7 +181,7 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names
 
 With a software driver such as lavapipe, 20 Vulkan functions fail on purpose, each one once at every place where it is called. `vkGetFenceStatus` and the query of the matrix shapes are not among them. **These injected faults, and forks and exits during a job, never run on a real GPU.** They abandon running jobs, which can stop the GPU (see above), and under macOS they are suspected of a kernel panic in the GPU driver. For the same reason the source does not compile for macOS.
 
-On the M5 Max these tests ran on the matrix units: all options and random shapes, wrong arguments, special numbers, eight threads, a fork before the first product, a normal end of the program, `LIFTBLAS=auto`, and NumPy. The injected faults, the risky process cases, the program that loads the library in a thread, and programs with 64-bit integers ran only with lavapipe.
+On the M5 Max these tests ran on the matrix units: all options and random shapes, wrong arguments, special numbers, eight threads, a fork before the first product, a normal end of the program, a library loaded by a thread, `LIFTBLAS=auto`, and NumPy. The injected faults, the risky process cases, and programs with 64-bit integers ran only with lavapipe.
 
 Two things have no test: the message when a BLAS function is called that no loaded library has, and that the paths of the profile are ignored in programs with raised rights.
 
