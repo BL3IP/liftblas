@@ -40,7 +40,7 @@ build/liftblas: tools/liftblas.in
 	sed 's|@PRIVATE@|$(PRIVATE)|' $< > $@
 	chmod 755 $@
 
-$(TESTS:%=build/%): build/%: tests/%.c tests/exact.h
+$(TESTS:%=build/%): build/%: tests/%.c tests/exact.h tests/software.h
 	@mkdir -p $(@D)
 	$(CC) -std=gnu17 -Wall -Wextra -pthread $(CFLAGS) $(LDFLAGS) -o $@ $< $(BLAS) -ldl -lm
 build/fault_loader/libvulkan.so.1: tests/fault_vulkan.c

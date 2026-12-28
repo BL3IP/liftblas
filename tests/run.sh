@@ -26,7 +26,7 @@ cmp "$out/errors.cpu" "$out/errors.gpu"; result $? "wrong arguments: same messag
 
 with LIFTBLAS=force OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 build/process > "$out/process" 2>&1; result $? "threads, fork and exit"
 cat "$out/process"
-if [ $have = 1 ]; then
+if [ $have = 1 ] && ! grep -q SKIPPED "$out/process"; then
 	with LIFTBLAS=force LIFTBLAS_VERBOSE=2 LIFTBLAS_MAX_MEMORY=1 LD_LIBRARY_PATH="$PWD/build/fault_loader${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 		REAL_VULKAN="${REAL_VULKAN:-$(ldconfig -p | sed -n 's/.*libvulkan.so.1 .*=> //p' | head -1)}" build/fault > "$out/fault" 2> "$out/blocks"
 	result $? "every Vulkan call fails once"

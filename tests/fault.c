@@ -1,9 +1,7 @@
 /* fault: lets every Vulkan call that can fail do so once, one after the other, each in a process of its own,
  * and checks that all products are still exactly right. Needs fault_vulkan.c as the Vulkan loader and LIFTBLAS=force. */
 #include "exact.h"
-#include <dlfcn.h>
-#include <sys/wait.h>
-#include <unistd.h>
+#include "software.h"
 
 static const char LOADER[] = "libvulkan.so.1";
 enum { TIMEOUT = 2, NO_HOST_MEMORY = -1, NO_DEVICE_MEMORY = -2, LOST = -4 };
@@ -34,6 +32,8 @@ static int child(const struct exact *list, int count, const char *function, int 
 
 int main(void)
 {
+	if (!software_only())
+		return puts("REFUSED: only with a software driver, never on a real GPU"), 1;
 	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
 	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
 	const struct exact wide = exact_new(420, 1100, 100), list[] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide};
