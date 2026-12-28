@@ -1,0 +1,37 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  # Neither job has a GPU with FP32 matrix units: they test everything around the matrix instruction, not the instruction.
+  ubuntu:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc make glslang-tools libvulkan-dev libopenblas-dev mesa-vulkan-drivers
+      - run: make -j4 all tests
+      - name: CPU only, without a Vulkan driver
+        run: VK_DRIVER_FILES=/nonexistent tests/run.sh build/libliftblas.so
+      - name: the matrix build must refuse a driver without FP32 matrices
+        run: tests/run.sh build/libliftblas.so
+      - name: ordinary shader on lavapipe
+        run: NEED_GPU=1 tests/run.sh build/plain/libliftblas.so
+  fedora:
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: dnf install -y gcc make glslang vulkan-headers vulkan-loader openblas-devel mesa-vulkan-drivers python3-numpy rpm-build
+      - run: make -j4 all tests
+      - run: NEED_GPU=1 tests/run.sh build/plain/libliftblas.so
+      - name: NumPy, which loads its BLAS privately
+        run: tests/numpy.sh build/plain/libliftblas.so
+      - name: package
+        run: |
+          mkdir -p ~/rpmbuild/SOURCES
+          tar czf ~/rpmbuild/SOURCES/liftblas-0.1.0.tar.gz --exclude=./build --exclude=./.git --transform 's,^\.,liftblas-0.1.0,' .
+          rpmbuild -bb packaging/liftblas.spec
+          dnf install -y ~/rpmbuild/RPMS/*/liftblas-0.1.0*.rpm
+          liftblas true
+          dnf remove -y liftblas
+          test -z "$(find /usr -name '*liftblas*')"

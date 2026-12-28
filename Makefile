@@ -1,9 +1,66 @@
-# make, make check, make install PREFIX=/usr DESTDIR=...
+# make            the library, the command and the calibration tool in build/
+# make check      tests without a GPU that has matrix units: CPU only, and an ordinary shader on any Vulkan device
+# make check-gpu  the same tests on the matrix units
+# make install    PREFIX, LIBDIR and DESTDIR as usual. make uninstall takes everything away again.
 CC ?= cc
 CFLAGS ?= -O3 -g
 PREFIX ?= /usr/local
 LIBDIR ?= $(PREFIX)/lib
+BLAS ?= -lopenblas
 GLSLANG ?= $(shell command -v glslangValidator || command -v glslang)
-FLAGS = -std=gnu17 -Wall -Wextra -Wshadow -fvisibility=hidden -fPIC -pthread -Ibuild -Isrc
+
+FLAGS = -std=gnu17 -Wall -Wextra -Wshadow -fvisibility=hidden -fPIC -pthread -Isrc
 CORE = config threads profile gemm gpu device
-CORE_OBJECTS = $(CORE:%=build/%.o)
+TESTS = compare process fault numbers errors
+PRIVATE = $(LIBDIR)/liftblas
+
+all: build/libliftblas.so build/liftblas build/liftblas-calibrate
+tests: build/plain/libliftblas.so $(TESTS:%=build/%) build/fault_loader/libvulkan.so.1
+
+build/%.h: shaders/%.comp
+	@mkdir -p $(@D)
+	$(GLSLANG) -V --quiet --target-env vulkan1.3 --vn $*_spirv $< -o $@
+build/plain/%.h: shaders/%.comp
+	@mkdir -p $(@D)
+	$(GLSLANG) -V --quiet --target-env vulkan1.3 -DPLAIN --vn $*_spirv $< -o $@
+build/%.o: src/%.c src/liftblas.h src/device.h build/pack.h build/multiply.h
+	$(CC) $(FLAGS) -Ibuild $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+build/plain/%.o: src/%.c src/liftblas.h src/device.h build/plain/pack.h build/plain/multiply.h
+	$(CC) $(FLAGS) -Ibuild/plain -DLIFTBLAS_PLAIN $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+# nodelete: threads and exit handlers of the driver may still run when a program closes the library
+build/libliftblas.so: $(CORE:%=build/%.o) build/blas.o
+	$(CC) -shared -pthread -Wl,-z,nodelete $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
+build/plain/libliftblas.so: $(CORE:%=build/plain/%.o) build/plain/blas.o
+	$(CC) -shared -pthread -Wl,-z,nodelete $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
+build/liftblas-calibrate: tools/calibrate.c $(CORE:%=build/%.o)
+	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
+build/liftblas: tools/liftblas.in
+	@mkdir -p $(@D)
+	sed 's|@PRIVATE@|$(PRIVATE)|' $< > $@
+	chmod 755 $@
+
+$(TESTS:%=build/%): build/%: tests/%.c tests/exact.h
+	@mkdir -p $(@D)
+	$(CC) -std=gnu17 -Wall -Wextra -pthread $(CFLAGS) $(LDFLAGS) -o $@ $< $(BLAS) -ldl -lm
+build/fault_loader/libvulkan.so.1: tests/fault_vulkan.c
+	@mkdir -p $(@D)
+	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $< -ldl
+
+check: all tests
+	tests/run.sh build/plain/libliftblas.so
+check-gpu: all tests
+	tests/run.sh build/libliftblas.so
+
+install: all
+	install -Dm755 build/libliftblas.so $(DESTDIR)$(PRIVATE)/libliftblas.so
+	install -Dm755 build/liftblas $(DESTDIR)$(PREFIX)/bin/liftblas
+	install -Dm755 build/liftblas-calibrate $(DESTDIR)$(PREFIX)/bin/liftblas-calibrate
+uninstall:
+	rm -f $(DESTDIR)$(PRIVATE)/libliftblas.so $(DESTDIR)$(PREFIX)/bin/liftblas $(DESTDIR)$(PREFIX)/bin/liftblas-calibrate
+	rmdir $(DESTDIR)$(PRIVATE) 2>/dev/null || true
+clean:
+	rm -rf build
+
+.PHONY: all tests check check-gpu install uninstall clean
+.SECONDARY:

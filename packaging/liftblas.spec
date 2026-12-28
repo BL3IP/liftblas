@@ -1,0 +1,42 @@
+Name:           liftblas
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Large FP32 matrix products on the GPU, behind the usual BLAS calls
+License:        BSD-3-Clause
+URL:            https://github.com/BL3IP/liftblas
+Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+
+ExclusiveArch:  aarch64 x86_64
+BuildRequires:  gcc
+BuildRequires:  glslang
+BuildRequires:  make
+BuildRequires:  vulkan-headers
+# opened with dlopen() at the first large product
+Requires:       vulkan-loader%{?_isa}
+
+%description
+LiftBLAS stands in front of the CPU BLAS of one program and runs its large
+FP32 matrix products (SGEMM) on a GPU with Vulkan cooperative matrices.
+Everything else goes to the CPU library as before. It is used for one command
+at a time: liftblas COMMAND. Nothing on the system changes by installing it.
+
+%prep
+%autosetup
+
+%build
+%make_build PREFIX=%{_prefix} LIBDIR=%{_libdir} CFLAGS="%{optflags} -O3" LDFLAGS="%{build_ldflags}"
+
+%install
+%make_install PREFIX=%{_prefix} LIBDIR=%{_libdir} CFLAGS="%{optflags} -O3" LDFLAGS="%{build_ldflags}"
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/liftblas
+%{_bindir}/liftblas-calibrate
+%dir %{_libdir}/liftblas
+%{_libdir}/liftblas/libliftblas.so
+
+%changelog
+* Mon Dec 28 2026 BL3IP <230514768+BL3IP@users.noreply.github.com> - 0.1.0-1
+- First version

@@ -1,0 +1,67 @@
+/* fault: lets every Vulkan call that can fail do so once, one after the other, each in a process of its own,
+ * and checks that all products are still exactly right. Needs fault_vulkan.c as the Vulkan loader and LIFTBLAS=force. */
+#include "exact.h"
+#include <dlfcn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#ifdef __APPLE__
+#define LOADER "libvulkan.1.dylib"
+#else
+#define LOADER "libvulkan.so.1"
+#endif
+enum { TIMEOUT = 2, NO_HOST_MEMORY = -1, NO_DEVICE_MEMORY = -2, LOST = -4 };
+static const struct { const char *function; int result; } faults[] = {
+	{"vkCreateInstance", -9}, {"vkEnumeratePhysicalDevices", -3}, {"vkEnumerateDeviceExtensionProperties", NO_HOST_MEMORY},
+	{"vkCreateDevice", -3}, {"vkCreateShaderModule", NO_HOST_MEMORY}, {"vkCreatePipelineLayout", NO_HOST_MEMORY},
+	{"vkCreateComputePipelines", NO_DEVICE_MEMORY}, {"vkCreateCommandPool", NO_HOST_MEMORY}, {"vkAllocateCommandBuffers", NO_HOST_MEMORY},
+	{"vkCreateFence", NO_HOST_MEMORY}, {"vkResetFences", NO_DEVICE_MEMORY}, {"vkWaitForFences", TIMEOUT}, {"vkWaitForFences", LOST},
+	{"vkWaitForFences", NO_HOST_MEMORY}, {"vkBeginCommandBuffer", NO_DEVICE_MEMORY}, {"vkEndCommandBuffer", NO_DEVICE_MEMORY},
+	{"vkQueueSubmit", NO_DEVICE_MEMORY}, {"vkQueueSubmit", LOST}, {"vkCreateBuffer", NO_DEVICE_MEMORY}, {"vkAllocateMemory", NO_DEVICE_MEMORY},
+	{"vkMapMemory", -5}, {"vkBindBufferMemory", NO_DEVICE_MEMORY}, {"vkGetMemoryHostPointerPropertiesEXT", -1000072003},
+};
+enum { RIGHT = 0, WRONG = 1, NOT_REACHED = 2 };
+
+static int child(const struct exact *list, int count, const char *function, int n, int result)
+{
+	void *loader = dlopen(LOADER, RTLD_NOW);
+	void (*arm)(const char *, int, int) = loader ? (void (*)(const char *, int, int))dlsym(loader, "fault_arm") : NULL;
+	int (*calls)(void) = loader ? (int (*)(void))dlsym(loader, "fault_calls") : NULL;
+	if (!arm || !calls)
+		return puts("the Vulkan loader for tests is not in front"), WRONG;
+	arm(function, n, result);
+	for (int i = 0; i < count; i++)
+		if (!exact_run(&list[i], i == 4))
+			return WRONG;
+	return calls() < n ? NOT_REACHED : RIGHT;
+}
+
+int main(void)
+{
+	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
+	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
+	const struct exact wide = exact_new(420, 1100, 100), list[] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide};
+	int points = 0, bad = 0;
+	for (size_t f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
+		int n = 1, status = 0;
+		for (;; n++) {
+			fflush(stdout);
+			const pid_t pid = fork();
+			if (pid == 0)
+				_exit(child(list, 5, faults[f].function, n, faults[f].result));
+			if (pid < 0 || waitpid(pid, &status, 0) != pid)
+				return perror("fork"), 1;
+			if (WIFEXITED(status) && WEXITSTATUS(status) == NOT_REACHED)
+				break;
+			points++;
+			if (!WIFEXITED(status) || WEXITSTATUS(status) != RIGHT) {
+				printf("FAILED %s call %d result %d: status %x\n", faults[f].function, n, faults[f].result, (unsigned)status);
+				if (++bad > 20)
+					return 1;
+			}
+		}
+		printf("%-40s %6d  failed at each of %d calls\n", faults[f].function, faults[f].result, n - 1);
+	}
+	printf("%d faults, %d with a wrong result\n", points, bad);
+	return bad != 0;
+}

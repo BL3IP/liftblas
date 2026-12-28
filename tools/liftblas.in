@@ -1,0 +1,15 @@
+#!/bin/sh
+# liftblas COMMAND [ARGUMENTS]: runs one program with LiftBLAS in front of its CPU BLAS. Nothing else on the system changes.
+library=${LIFTBLAS_LIBRARY:-@PRIVATE@/libliftblas.so}
+if [ $# -eq 0 ] || [ "$1" = --help ]; then
+	echo "usage: [LIFTBLAS=auto|force|off] [LIFTBLAS_VERBOSE=1] liftblas COMMAND [ARGUMENTS]"
+	echo "Large FP32 matrix products of COMMAND run on the GPU. Measure this computer first: liftblas-calibrate"
+	exit 2
+fi
+if [ ! -r "$library" ]; then
+	echo "liftblas: $library is missing" >&2
+	exit 1
+fi
+LD_PRELOAD=$library${LD_PRELOAD:+:$LD_PRELOAD}
+export LD_PRELOAD
+exec "$@"

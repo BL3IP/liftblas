@@ -27,9 +27,12 @@ struct profile {
 	double in_cost;       /* s per byte of A and B */
 	double out_cost;      /* s per byte of C */
 	double start_cost;    /* s for the first use of the GPU in a process */
+	double margin;        /* by this factor the GPU must win */
 };
 const struct profile *profile(void);
 bool profile_fits(const char *device);      /* called once the GPU is known */
+bool profile_path(char *path, size_t size); /* where the file is or should be */
+double profile_gpu_time(const struct profile *, double m, double n, double k); /* s */
 double profile_saving(const struct profile *, double m, double n, double k); /* s, negative if the CPU is the better place */
 
 /* threads.c: work on the caller's thread and helpers that live only for this call */
