@@ -1,4 +1,5 @@
-/* fault: lets every Vulkan call that can fail do so once, one after the other, each in a process of its own,
+/* SPDX-License-Identifier: BSD-3-Clause */
+/* fault: lets the Vulkan calls listed below fail once, one after the other, each in a process of its own,
  * and checks that all products are still exactly right. Needs fault_vulkan.c as the Vulkan loader and LIFTBLAS=force. */
 #include "exact.h"
 #include "software.h"

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Products on the GPU. The GPU reads A and B and writes only into memory that belongs to this file. So whatever goes wrong,
  * the caller's C is as it was, and buffers that a lost or late job may still use are simply never freed. */
 #define _GNU_SOURCE

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # make            the library, the command and the calibration tool in build/
 # make check      tests without a GPU that has matrix units: CPU only, and an ordinary shader on any Vulkan device
 # make check-gpu  the same tests on the matrix units

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* compare [SEED]: sgemm_ and cblas_sgemm against the same product in double precision, over all options and random shapes.
  * It calls the plain symbols, so it tests whatever library is in front. The bound is the usual one for k additions in FP32. */
 #include <float.h>

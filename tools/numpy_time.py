@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 # numpy_time.py [SIZE PRODUCTS]: one program as it is, with all that belongs to it: python3 tools/numpy_time.py, then the same behind liftblas
 import os
 import sys

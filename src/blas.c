@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* The symbols that programs call. Each one looks at the sizes and then either uses the GPU or calls the function
  * of the same name that the program would have reached without this library. */
 #define _GNU_SOURCE

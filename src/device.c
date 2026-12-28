@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 #include "device.h"
 #include "multiply.h"
 #include "pack.h"

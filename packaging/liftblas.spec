@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
 Name:           liftblas
 Version:        0.1.0
 Release:        1%{?dist}

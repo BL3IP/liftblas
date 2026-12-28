@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Internal interface. Nothing here is exported from the library. */
 #ifndef __linux__
 #error "LiftBLAS is for Linux only. Its tests must not run on the GPU of a Mac under macOS: they are suspected of a kernel panic there."

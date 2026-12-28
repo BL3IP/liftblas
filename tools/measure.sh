@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # measure.sh CPU_LIBRARY [NOTE]: compares the GPU with this CPU library and prints one raw file for results/.
 # It names the model, the versions and the CPU library, and nothing that identifies the computer or its user.
 cd "$(dirname "$0")/.." || exit 1

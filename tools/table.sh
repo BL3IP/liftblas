@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # table.sh RESULT: turns a raw file of measure.sh into the table for the README
 sed -n 's/^# \(model\|kernel\|driver\|CPU library\|LiftBLAS\): /\1: /p' "$1" | sed 's/$/  /'
 awk 'BEGIN { print "\n| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |\n|---|---|---|---|---|---|---|" }

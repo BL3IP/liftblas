@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # numpy.sh LIBRARY: NumPy finds its BLAS through a Python module that nobody else can see. Do the calls arrive, and are they right?
 cd "$(dirname "$0")/.." || exit 1
 out=$(LD_PRELOAD=$PWD/$1 LIFTBLAS=force LIFTBLAS_VERBOSE=1 "${PYTHON:-python3}" - 2>&1 <<'P'

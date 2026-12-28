@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* plugin.so: a library whose constructor makes large products. glibc holds its loader lock meanwhile. See load.c. */
 #include "exact.h"
 #include <stdatomic.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* loading LIBRARY: the BLAS is a library with 64-bit integers that only this program knows about, opened with dlopen().
  * 1. LiftBLAS must find it, and must not call dlopen() while the loader holds its list (deadlock with another thread that loads).
  * 2. Every submission fails once: the CPU gets the rest of the columns, for all transposes, with a count that is 64 bits wide.

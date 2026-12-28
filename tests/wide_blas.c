@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A BLAS with 64-bit integers under the plain name, for tests. Slow and simple. */
 #include <stdint.h>
 

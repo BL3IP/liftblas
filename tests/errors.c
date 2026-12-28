@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* errors: wrong arguments and empty products. The output with and without LiftBLAS must be the same, see run.sh. */
 #include <stdio.h>
 #include <string.h>

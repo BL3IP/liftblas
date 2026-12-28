@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # liftblas COMMAND [ARGUMENTS]: runs one program with LiftBLAS in front of its CPU BLAS. Nothing else on the system changes.
 library=${LIFTBLAS_LIBRARY:-@PRIVATE@/libliftblas.so}
 if [ $# -eq 0 ] || [ "$1" = --help ]; then

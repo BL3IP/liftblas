@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # run.sh LIBRARY: all tests with this build of the library. Without a usable Vulkan device only the way to the CPU is tested.
 # Injected faults, and forks and exits during a job, only run with a software driver: on a real GPU they may stop the computer.
 [ "$(uname)" = Linux ] || { echo "Linux only. On macOS these tests are suspected of a kernel panic in the GPU driver." >&2; exit 1; }

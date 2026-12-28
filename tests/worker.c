@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* worker LIBRARY: LiftBLAS is loaded with dlopen() by a thread that is not the main thread. That must not make it the one that may
  * start Vulkan. Needs LIFTBLAS=force, and no LD_PRELOAD. */
 #include "exact.h"

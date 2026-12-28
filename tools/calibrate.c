@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* liftblas-calibrate: measures the CPU library and the GPU on this computer and writes the profile that decides who gets a product. */
 #include "liftblas.h"
 #include <dlfcn.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A Vulkan loader for tests: it passes everything on to the real one, but lets the n-th call of one function fail.
  * It also counts the memory that is not imported, and three variables change the device:
  * FAULT_SLOW=n waits n ms in each submission, FAULT_LOADS=1 uses the dynamic loader there, as a driver may that loads a part of itself late.

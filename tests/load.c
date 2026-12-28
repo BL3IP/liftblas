@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* load PLUGIN DELAY [busy]: a thread loads a library whose constructor makes a large product, DELAY ms after it began. The main thread
  * makes its first product meanwhile, so it starts Vulkan, which needs the loader lock that the other thread holds. Neither may wait
  * for the other. With "busy" Vulkan runs already, and the driver loads something during each product (FAULT_LOADS of fault_vulkan.c).

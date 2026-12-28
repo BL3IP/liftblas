@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* One Vulkan device with FP32 cooperative matrices, and buffers on it. Only gpu.c uses this, with its lock held. */
 #ifndef LIFTBLAS_DEVICE_H
 #define LIFTBLAS_DEVICE_H

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Some tests abandon jobs of the GPU, or end a process while they run. On a real GPU that can take the whole computer down:
  * it is the likely reason of a kernel panic under macOS. So they ask here first, and only run if every Vulkan device is a CPU. */
 #include <dlfcn.h>

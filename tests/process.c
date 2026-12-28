@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* process: several threads, fork() before, after and during the first use, and calls while the process ends.
  * Each case runs in a process of its own. Run it with LIFTBLAS=force and OPENBLAS_NUM_THREADS=1: OpenBLAS with OpenMP hangs in a
  * child of fork(), with or without this library. The risky cases need a software driver, or no LiftBLAS at all.

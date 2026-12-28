@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* The threads live only as long as one call. So there is nothing to repair after fork() and nothing to stop at exit. */
 #define _GNU_SOURCE
 #include "liftblas.h"

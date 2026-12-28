@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* numbers LIBRARY: where do results differ from the CPU library, apart from rounding? Subnormal numbers, signed zero, Inf and NaN,
  * and alpha with sums that leave the range of FP32. LIBRARY is called directly, cblas_sgemm goes through LiftBLAS (LIFTBLAS=force).
  * It only reports: the differences belong into the README, they are not errors. */

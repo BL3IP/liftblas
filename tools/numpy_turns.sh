@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: BSD-3-Clause
 # numpy_turns.sh LIBRARY SIZE PRODUCTS TURNS: does a program lose time with LiftBLAS if its products stay on the CPU?
 # Takes turns: without the library, with it but switched off, with it as usual. Prints every turn and the medians.
 cd "$(dirname "$0")/.." || exit 1

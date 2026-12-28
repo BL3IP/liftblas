@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* Time on the CPU: flops / cpu_rate. Time on the GPU: call_cost + bytes of A and B * in_cost + bytes of C * out_cost + flops / gpu_rate.
  * The GPU gets a product if it wins by the factor `margin`, which is chosen so that it wins by 1.1 in the measurement.
  * The numbers come from liftblas-calibrate on this computer, or from the table below for GPUs that were measured before. */

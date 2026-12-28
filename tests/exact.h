@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
 /* A product of small whole numbers: every correct SGEMM gives exactly the same bits, on the CPU and on the GPU. */
 #include <stdbool.h>
 #include <stdio.h>
