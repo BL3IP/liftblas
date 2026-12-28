@@ -36,6 +36,19 @@ static struct exact exact_new(int m, int n, int k)
 	return e;
 }
 
+/* Has this process loaded Vulkan? */
+__attribute__((unused)) static bool vulkan_loaded(void)
+{
+	FILE *maps = fopen("/proc/self/maps", "r");
+	char line[4096];
+	bool found = false;
+	while (maps && fgets(line, sizeof(line), maps))
+		found = found || strstr(line, "/libvulkan.so");
+	if (maps)
+		fclose(maps);
+	return found;
+}
+
 enum { BY_ROW = 1, TURNED_A = 2, TURNED_B = 4 };
 
 /* C = 3 C - 2 A B, by columns or by rows (as the transposed product), with A and B as they are or transposed */

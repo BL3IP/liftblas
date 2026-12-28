@@ -57,6 +57,28 @@ static int in_child(bool gpu_used)
 static int fork_before(void) { return in_child(false) || !exact_run(&large, false); }
 static int fork_after(void) { return !exact_run(&large, false) || in_child(true) || !exact_run(&large, false); }
 
+/* The thread that calls fork() is the main thread of the child. So the child may start Vulkan, if its parent has not. */
+static void *fork_in_thread(void *bad)
+{
+	int status;
+	fflush(NULL);
+	const pid_t pid = fork();
+	if (pid == 0) {
+		const bool right = !vulkan_loaded() && exact_run(&large, false) && (vulkan_loaded() || !getenv("LD_PRELOAD"));
+		exit(!right);
+	}
+	*(bool *)bad = waitpid(pid, &status, 0) != pid || status;
+	return NULL;
+}
+static int fork_from_thread(void)
+{
+	pthread_t t;
+	bool bad = true;
+	pthread_create(&t, NULL, fork_in_thread, &bad);
+	pthread_join(t, NULL);
+	return bad || vulkan_loaded() || !exact_run(&large, false);
+}
+
 static int fork_during(void)
 {
 	pthread_t t;
@@ -200,7 +222,8 @@ static int destructor(void) { return armed = true, !exact_run(&large, false); }
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; int (*run)(void); bool risky; } cases[] = {{"8 threads", threads, false},
-		{"fork before the first use", fork_before, false}, {"fork after the first use", fork_after, true},
+		{"fork before the first use", fork_before, false}, {"fork in a thread before that", fork_from_thread, false},
+		{"fork after the first use", fork_after, true},
 		{"fork during products", fork_during, true}, {"call from atexit", at_exit, false}, {"call from a destructor", destructor, false},
 		{"pool that ends at exit", pool_at_exit, true},
 		{"cancelled thread", cancelled, true}, {"buffers of whole pages", whole_pages, true},

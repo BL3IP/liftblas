@@ -43,6 +43,7 @@ with LIFTBLAS=force OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 build/process > "$o
 cat "$out/process"
 
 [ -n "$device" ] || exit $bad
+check "loaded by a thread: only the main thread starts Vulkan" env LIFTBLAS=force build/worker "$library"
 software=1; grep -q SKIPPED "$out/process" && software=0
 faulty() { with LIFTBLAS_MAX_MEMORY=1 LD_LIBRARY_PATH="$PWD/build/fault_loader${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" REAL_VULKAN="$real" "$@"; }
 real=${REAL_VULKAN:-$(ldconfig -p | sed -n 's/.*libvulkan.so.1 .*=> //p' | head -1)}
