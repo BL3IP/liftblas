@@ -1,6 +1,7 @@
 /* Time on the CPU: flops / cpu_rate. Time on the GPU: call_cost + bytes of A and B * in_cost + bytes of C * out_cost + flops / gpu_rate.
  * The GPU gets a product if it wins by the factor `margin`, which is chosen so that it wins by 1.1 in the measurement.
  * The numbers come from liftblas-calibrate on this computer, or from the table below for GPUs that were measured before. */
+#define _GNU_SOURCE
 #include "liftblas.h"
 #include <pthread.h>
 #include <stdio.h>
@@ -16,7 +17,7 @@ static pthread_once_t once = PTHREAD_ONCE_INIT;
 
 bool profile_path(char *path, size_t size)
 {
-	const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+	const char *cache = secure_getenv("XDG_CACHE_HOME"), *home = secure_getenv("HOME");
 	if (config()->profile)
 		return (size_t)snprintf(path, size, "%s", config()->profile) < size;
 	if (cache && *cache == '/')

@@ -2,6 +2,8 @@
  * the caller's C is as it was, and buffers that a lost or late job may still use are simply never freed. */
 #define _GNU_SOURCE
 #include "device.h"
+#include <dlfcn.h>
+#include <link.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -14,14 +16,15 @@ static const size_t LEAST_DEPTH = 64, LEAST_COLUMNS = 256; /* with less memory t
 static const double SUBMISSION_SECONDS = 0.010; /* other programs, the desktop above all, use the same GPU */
 static const double FIRST_RATE = 5e10;         /* flop/s, a low guess for the first submission of a process */
 static const double PACK_FLOPS = 100;          /* packing one number takes about as long as this many operations */
-static const size_t MIB = (size_t)1 << 20;
 
 enum state { UNTOUCHED, STARTING, READY, DEAD };
 static _Atomic int state = UNTOUCHED;
+static atomic_bool closing; /* the process ends: no new work, but what is running is still waited for */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* for everything below */
 static struct device device;
 static struct buffer packed_a, packed_b, result;   /* kept from call to call */
 static struct buffer source_a, source_b;           /* of the running call: imported, or a copy */
+static size_t copied;                              /* bytes of these copies, they count for the memory limit */
 static double rate, last_done, longest;
 static int open_slot = -1;
 
@@ -41,23 +44,61 @@ static size_t least(size_t a, size_t b) { return a < b ? a : b; }
 
 /* ---- fork and exit ---- */
 
+typedef int join_function(pthread_t, void **);
+static _Atomic(join_function *) real_join;
+static bool orphan; /* a child that has inherited a driver, but not the driver's threads */
+
 /* Vulkan does not survive fork(). A child that inherits a started GPU uses the CPU. One that does not may start its own. */
 static void after_fork(void)
 {
 	pthread_mutex_init(&lock, NULL);
-	if (atomic_load(&state) != UNTOUCHED)
-		atomic_store(&state, DEAD);
+	if (atomic_load(&state) == UNTOUCHED)
+		return;
+	atomic_store(&state, DEAD);
+	orphan = true;
 }
 
-__attribute__((constructor)) static void watch_fork(void) { pthread_atfork(NULL, NULL, after_fork); }
+static join_function *find_join(void)
+{
+	join_function *f = atomic_load(&real_join);
+	if (!f)
+		atomic_store(&real_join, f = (join_function *)dlsym(RTLD_NEXT, "pthread_join"));
+	return f;
+}
 
-/* Runs before the driver's own clean-up. Later calls, from destructors for example, use the CPU. */
+__attribute__((constructor)) static void watch_fork(void)
+{
+	find_join();
+	pthread_atfork(NULL, NULL, after_fork);
+}
+
+/* At exit() the drivers of Mesa wait for the end of their threads. In a child of fork() these do not exist, and the child would
+ * hang there, only because LiftBLAS has started Vulkan. So in such a child, and only for a Vulkan driver, there is no waiting. */
+__attribute__((visibility("default"))) int pthread_join(pthread_t thread, void **value)
+{
+	struct dl_find_object caller;
+	if (orphan && _dl_find_object(__builtin_return_address(0), &caller) == 0) {
+		const char *path = caller.dlfo_link_map->l_name, *slash = strrchr(path, '/');
+		if (!strncmp(slash ? slash + 1 : path, "libvulkan", 9))
+			return 0;
+	}
+	return find_join()(thread, value);
+}
+
+/* Runs before the driver's own clean-up. Later calls, from destructors for example, use the CPU. Another thread may be in a
+ * product: it stops after the jobs that it has submitted. The lock is given back, because threads that wait for it must go on.
+ * The wait has an end, because exit() may have been called by a signal handler of the very thread that holds the lock. */
 static void before_exit(void)
 {
 	const struct timespec pause = {0, 1000000};
-	atomic_store(&state, DEAD);
-	for (int i = 0; i < 2000 && pthread_mutex_trylock(&lock); i++) /* another thread may be in a product */
+	atomic_store(&closing, true);
+	for (unsigned ms = 0; ms < config()->timeout_ms + 1000; ms++) {
+		if (pthread_mutex_trylock(&lock) == 0) {
+			pthread_mutex_unlock(&lock);
+			return;
+		}
 		nanosleep(&pause, NULL);
+	}
 }
 
 /* ---- submissions ---- */
@@ -98,6 +139,8 @@ static bool wait_for_all(void)
 
 static VkCommandBuffer commands(void)
 {
+	if (atomic_load(&closing))
+		return NULL;
 	if (open_slot >= 0)
 		return device.slots[open_slot].commands;
 	int oldest = 0;
@@ -170,7 +213,7 @@ static size_t bytes_t(struct plan p) { return p.rows * p.columns * 4; }
 /* Fits a block into the memory limit. columns is 0 if there is no useful way. */
 static struct plan make_plan(const struct product *q)
 {
-	const size_t limit = config()->max_memory, step = device.k > 16 ? device.k : 16;
+	const size_t limit = config()->max_memory - copied, step = device.k > 16 ? device.k : 16;
 	struct plan p = {.rows = round_up(q->a.rows, device.height)};
 	const size_t blocks = (q->depth + DEPTH - 1) / DEPTH;
 	const size_t affordable = limit / 4 / (p.rows * 4) / step * step;
@@ -190,19 +233,24 @@ static bool reserve(struct buffer *b, size_t size, enum place place)
 	if (b->size >= size)
 		return true;
 	buffer_destroy(&device, b);
-	return buffer_create(&device, b, round_up(size, MIB), place);
+	return buffer_create(&device, b, size, place);
 }
 
 static size_t larger(size_t a, size_t b) { return a > b ? a : b; }
 
+/* Gives back what earlier calls of another shape left behind, if it does not fit beside the new need. */
+static void make_room(size_t a, size_t b, size_t t)
+{
+	if (larger(packed_a.size, a) + larger(packed_b.size, b) + larger(result.size, t) + copied <= config()->max_memory)
+		return;
+	buffer_destroy(&device, &packed_a);
+	buffer_destroy(&device, &packed_b);
+	buffer_destroy(&device, &result);
+}
+
 static bool reserve_all(struct plan p)
 {
-	const size_t total = larger(packed_a.size, bytes_a(p)) + larger(packed_b.size, bytes_b(p)) + larger(result.size, bytes_t(p));
-	if (total > config()->max_memory) { /* what earlier calls of another shape left behind */
-		buffer_destroy(&device, &packed_a);
-		buffer_destroy(&device, &packed_b);
-		buffer_destroy(&device, &result);
-	}
+	make_room(bytes_a(p), bytes_b(p), bytes_t(p));
 	return reserve(&packed_a, bytes_a(p), PLACE_GPU) && reserve(&packed_b, bytes_b(p), PLACE_GPU) &&
 	       reserve(&result, bytes_t(p), PLACE_SHARED);
 }
@@ -288,12 +336,20 @@ static void copy_lines(void *context, size_t begin, size_t end)
 		memcpy(c->to + i * c->length, c->from + i * c->step, c->length * 4);
 }
 
-/* Memory that the GPU cannot see, such as a file opened for reading only, is copied without its gaps. */
-static bool copy_operand(struct buffer *b, struct operand *o, size_t depth)
+/* Memory that the GPU cannot see, such as a file opened for reading only, is copied without its gaps. Not if the memory limit
+ * then leaves too little for the product itself. */
+static bool copy_operand(struct buffer *b, struct operand *o, const struct product *q)
 {
+	const size_t depth = q->depth;
 	const bool by_row = o->row_step == 1;
 	const size_t lines = by_row ? depth : o->rows, length = by_row ? o->rows : depth;
-	if (lines > config()->max_memory / 4 / length || !buffer_create(&device, b, lines * length * 4, PLACE_SHARED))
+	if (lines > (config()->max_memory - copied) / 4 / length)
+		return false;
+	copied += lines * length * 4;
+	if (!gpu_columns(q))
+		return false;
+	make_room(0, 0, 0);
+	if (!buffer_create(&device, b, lines * length * 4, PLACE_SHARED))
 		return false;
 	struct copy c = {o->data, b->mapped, by_row ? o->depth_step : o->row_step, length};
 	parallel(lines, lines * length * 4, copy_lines, &c);
@@ -301,10 +357,10 @@ static bool copy_operand(struct buffer *b, struct operand *o, size_t depth)
 	return true;
 }
 
-static bool open_operand(struct buffer *b, struct operand *o, size_t depth)
+static bool open_operand(struct buffer *b, struct operand *o, const struct product *q)
 {
-	const size_t numbers = (o->rows - 1) * o->row_step + (depth - 1) * o->depth_step + 1;
-	return buffer_import(&device, b, o->data, numbers * 4) || copy_operand(b, o, depth);
+	const size_t numbers = (o->rows - 1) * o->row_step + (q->depth - 1) * o->depth_step + 1;
+	return buffer_import(&device, b, o->data, numbers * 4) || copy_operand(b, o, q);
 }
 
 static void close_operands(void)
@@ -313,6 +369,7 @@ static void close_operands(void)
 		return; /* a job may still read them */
 	buffer_destroy(&device, &source_a);
 	buffer_destroy(&device, &source_b);
+	copied = 0;
 }
 
 /* ---- start ---- */
@@ -329,7 +386,7 @@ static bool self_test(void)
 		b[i] = (float)((seed = seed * 1664525 + 1013904223) >> 8) * 0x1p-23f - 1;
 	struct product q = {{a, ROWS, 1, ROWS}, {b, COLUMNS, INNER, 1}, INNER};
 	size_t ld;
-	bool good = open_operand(&source_a, &q.a, INNER) && open_operand(&source_b, &q.b, INNER);
+	bool good = open_operand(&source_a, &q.a, &q) && open_operand(&source_b, &q.b, &q);
 	const float *t = good ? gpu_multiply(&q, 0, COLUMNS, &ld) : NULL;
 	for (size_t j = 0; t && j < COLUMNS; j++)
 		for (size_t i = 0; i < ROWS; i++) {
@@ -349,14 +406,15 @@ static bool self_test(void)
 bool gpu_start(void)
 {
 	const int seen = atomic_load(&state);
-	if (seen == READY || seen == DEAD)
+	if (seen == READY || seen == DEAD || atomic_load(&closing))
 		return seen == READY;
 	pthread_mutex_lock(&lock);
 	int expected = UNTOUCHED;
 	if (atomic_compare_exchange_strong(&state, &expected, STARTING)) {
 		const double begin = now();
 		rate = FIRST_RATE;
-		const bool good = device_open(&device) && self_test() && atexit(before_exit) == 0;
+		/* Handlers run in reverse order. The first is for an exit() during the start, the second runs before those of the driver. */
+		const bool good = atexit(before_exit) == 0 && device_open(&device) && self_test() && atexit(before_exit) == 0;
 		expected = STARTING;
 		atomic_compare_exchange_strong(&state, &expected, good ? READY : DEAD);
 		if (good)
@@ -373,8 +431,8 @@ const char *gpu_name(void) { return device.name; }
 bool gpu_begin(struct product *q)
 {
 	pthread_mutex_lock(&lock);
-	if (atomic_load(&state) == READY) {
-		if (open_operand(&source_a, &q->a, q->depth) && open_operand(&source_b, &q->b, q->depth))
+	if (atomic_load(&state) == READY && !atomic_load(&closing) && gpu_columns(q)) {
+		if (open_operand(&source_a, &q->a, q) && open_operand(&source_b, &q->b, q))
 			return true;
 		say(1, "A or B can neither be seen by the GPU nor be copied");
 		close_operands();

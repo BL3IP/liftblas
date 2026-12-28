@@ -304,7 +304,7 @@ bool buffer_import(const struct device *d, struct buffer *b, const void *data, s
 	if (!get || get(d->handle, host, start, &types) != VK_SUCCESS || vkCreateBuffer(d->handle, &info, NULL, &b->handle) != VK_SUCCESS)
 		return false;
 	vkGetBufferMemoryRequirements(d->handle, b->handle, &needs);
-	if (needs.size <= whole && finish_buffer(d, b, &import, find_type(d, needs.memoryTypeBits & types.memoryTypeBits, 0, 0, 0), whole)) {
+	if (needs.size <= whole && finish_buffer(d, b, &import, find_type(d, needs.memoryTypeBits & types.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0, 0), whole)) {
 		b->address += offset;
 		return true;
 	}

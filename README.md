@@ -26,7 +26,7 @@ Installing changes nothing for programs that are started without `liftblas`. `su
 | `LIFTBLAS` | `auto` (default), `off`, or `force`: every valid product goes to the GPU, for tests |
 | `LIFTBLAS_VERBOSE` | `1`: a summary at the end and the reason if the GPU is not used. `2`: also one line per product. Default: silent |
 | `LIFTBLAS_MIN_SIZE` | products with a cube root of m n k below this stay on the CPU |
-| `LIFTBLAS_MAX_MEMORY` | GPU memory for this library in MiB, default 1024. It keeps what it has used until the program ends |
+| `LIFTBLAS_MAX_MEMORY` | GPU memory that this library may own, in MiB, default 1024, copies of A and B included. A and B that the GPU reads in place do not count. It keeps the working memory until the program ends |
 | `LIFTBLAS_TIMEOUT` | longest wait for one job in ms, default 10000 |
 | `LIFTBLAS_PROFILE` | another place for the profile |
 
@@ -34,7 +34,7 @@ Installing changes nothing for programs that are started without `liftblas`. `su
 
 ## Who gets a product
 
-The time on both sides is estimated from m, n and k: the CPU by its best rate, the GPU by a cost per call, per byte of A and B, per byte of C, and per operation. `liftblas-calibrate` measures these numbers. It then raises a safety margin until every measured shape that goes to the GPU is at least 1.1 times faster there, with the median of 9 alternating runs and everything included. A GPU that was never measured gets nothing.
+The time on both sides is estimated from m, n and k: the CPU by its best rate, the GPU by a cost per call, per byte of A and B, per byte of C, and per operation. `liftblas-calibrate` measures these numbers. It then raises a safety margin until every measured shape that goes to the GPU is at least 1.1 times faster there, with the median of 9 alternating runs and everything included. A GPU that was never measured gets nothing: Vulkan is started once to look at its name, and then not used.
 
 Starting Vulkan takes longer than many products. So the first products stay on the CPU, until the time that the GPU would have saved is as long as the start.
 
@@ -52,7 +52,7 @@ Starting Vulkan takes longer than many products. So the first products stay on t
 | Program calls | Works |
 |---|---|
 | `sgemm_`, `cblas_sgemm` from FlexiBLAS, OpenBLAS or another library | yes |
-| the same names with 64-bit integers from `libflexiblas64`, `libopenblas64` and their variants on Fedora | yes, recognised by the file name |
+| the same names with 64-bit integers from `libflexiblas64`, `libopenblas64` and their variants on Fedora | yes, recognised by the file name. In another library of this kind, sizes beyond 2^31 are misread |
 | `sgemm_64_`, `cblas_sgemm64_` (OpenBLAS with a suffix) | yes |
 | `scipy_...` names of the OpenBLAS inside NumPy and SciPy wheels | yes |
 | BLAS linked statically into the program, or found with `dlsym` (Julia, `ctypes`) | no |
@@ -66,12 +66,15 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names
 
 @DIFFERENCES@
 - **Overlap.** BLAS forbids that C overlaps A or B. A program that does it anyway gets a wrong result from every library, and possibly a different wrong one from this library, above all when the CPU takes over in the middle.
-- **Threads.** Products of several threads run on the GPU one after the other.
+- **Threads.** Products of several threads run on the GPU one after the other. A thread waits for its turn, even if the CPU would have been faster than waiting.
+- **Names.** The library exports eight names of BLAS functions, and `pthread_join`: in a child of `fork()` the Vulkan driver would wait for threads that only the parent has. All other calls of it are passed on. A program that looks for one of the eight with `dlsym(RTLD_DEFAULT, ...)` finds it, even if no BLAS has it. Calling it then ends the program with a message.
 - **fork().** A child of a process that has already used the GPU stays on the CPU. A child that is made before that can use the GPU.
 
 ## Tests
 
-`make check` works on any computer. `make check-gpu` needs the matrix units. The tests compare with the product in double precision over all options and random shapes, with NaN and Inf, and check that nothing outside C is written. They let every Vulkan call that can fail do so once, at each place where it is called. They also cover threads, `fork()`, and calls while the program ends.
+`make check` works on any Linux computer. `make check-gpu` needs the matrix units and fails if a product comes back to the CPU. The tests compare with the product in double precision over all options and random shapes, with NaN and Inf, and check that nothing outside C is written. They also cover threads, `fork()`, cancelled threads, and calls while the program ends.
+
+With a software driver such as lavapipe, 20 Vulkan functions fail on purpose, each one once at every place where it is called. `vkGetFenceStatus` and the query of the matrix shapes are not among them. **These injected faults, and forks and exits during a job, never run on a real GPU.** They abandon running jobs, and under macOS they are suspected of a kernel panic in the GPU driver. For the same reason the source does not compile for macOS.
 
 Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2, but not for FP32. So the CI uses a test build that replaces the matrix instruction by ordinary shader code. The instruction itself is tested only on real hardware.
 

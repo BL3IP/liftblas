@@ -4,12 +4,13 @@
 #include "liftblas.h"
 #include <dlfcn.h>
 #include <link.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(void *) == 8, "64-bit systems only");
+_Static_assert(sizeof(void *) == 8 && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "64-bit little-endian systems only");
 #define EXPORT __attribute__((visibility("default")))
 
 /* Integers of cblas functions travel through this library as whole 64-bit registers or stack slots, whatever the width of the
@@ -30,7 +31,7 @@ struct next { _Atomic(void *) site; _Atomic(void *) function; };
  * Not set for wrong arguments, because an error handler may leave with longjmp(). */
 static __thread bool forwarding;
 
-struct search { const char *name; void *found; };
+struct names { char *list[1024]; size_t count; };
 
 static void *own(void *function)
 {
@@ -40,17 +41,30 @@ static void *own(void *function)
 	return mine.dlfo_link_map == theirs.dlfo_link_map ? NULL : function;
 }
 
-static int look_into(struct dl_phdr_info *info, size_t size, void *context)
+static int note_name(struct dl_phdr_info *info, size_t size, void *context)
 {
-	struct search *s = context;
+	struct names *n = context;
 	(void)size;
-	void *library = info->dlpi_name && *info->dlpi_name ? dlopen(info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD) : NULL;
-	if (!library)
-		return 0;
-	s->found = own(dlsym(library, s->name));
-	if (!s->found)
-		dlclose(library);
-	return s->found != NULL;
+	if (info->dlpi_name && *info->dlpi_name && n->count < sizeof(n->list) / sizeof(n->list[0]) && (n->list[n->count] = strdup(info->dlpi_name)))
+		n->count++;
+	return 0;
+}
+
+/* The names are only noted while the loader holds its list. dlopen() at that point would take the loader's locks in the wrong
+ * order, and hang if another thread loads a library. */
+static void *find_anywhere(const char *name)
+{
+	struct names n = {.count = 0};
+	void *function = NULL;
+	dl_iterate_phdr(note_name, &n);
+	for (size_t i = 0; i < n.count; i++) {
+		void *library = function ? NULL : dlopen(n.list[i], RTLD_LAZY | RTLD_NOLOAD);
+		function = library ? own(dlsym(library, name)) : function;
+		if (library && !function)
+			dlclose(library);
+		free(n.list[i]);
+	}
+	return function;
 }
 
 /* First the libraries that all of the program shares, then the ones that only the caller sees (Python modules bring their BLAS
@@ -63,12 +77,9 @@ static void *find_next(const char *name, void *site)
 		void *library = dlopen(caller.dlfo_link_map->l_name, RTLD_LAZY | RTLD_NOLOAD);
 		function = library ? own(dlsym(library, name)) : NULL;
 	}
-	if (!function) {
-		struct search s = {name, NULL};
-		dl_iterate_phdr(look_into, &s);
-		function = s.found;
-	}
-	if (!function) {
+	if (!function)
+		function = find_anywhere(name);
+	if (!function) { /* without this library the loader would have ended the program here, for the same reason */
 		fprintf(stderr, "liftblas: no other library with %s is loaded\n", name);
 		abort();
 	}
@@ -126,7 +137,12 @@ static size_t try_gpu(int64_t m, int64_t n, int64_t k, int64_t lda, int64_t ldb,
 		return 0;
 	g->m = (size_t)m, g->n = (size_t)n, g->k = (size_t)k;
 	g->lda = (size_t)lda, g->ldb = (size_t)ldb, g->ldc = (size_t)ldc;
-	return gemm_wanted(g) ? gemm_run(g) : 0;
+	/* A thread that is cancelled in the middle would keep the GPU for itself for ever. */
+	int before;
+	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &before);
+	const size_t done = gemm_wanted(g) ? gemm_run(g) : 0;
+	pthread_setcancelstate(before, NULL);
+	return done;
 }
 
 /* A cheap look before anything else: small products must not notice this library. */
@@ -163,10 +179,9 @@ static void fortran_call(struct next *table, const char *name, enum width w, voi
 	}
 	if (done && done == g.n)
 		return;
-	const int64_t rest64 = done ? (int64_t)(g.n - done) : 0;
-	const int32_t rest32 = (int32_t)rest64;
+	const int64_t rest = (int64_t)(g.n - done); /* 64 bits whatever the width: right for a library that was not recognised too */
 	if (done) {
-		n = w == INT64 ? (const void *)&rest64 : (const void *)&rest32;
+		n = &rest;
 		b += done * (g.transposed_b ? 1 : g.ldb);
 		c += done * g.ldc;
 	}
