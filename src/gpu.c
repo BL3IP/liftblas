@@ -379,44 +379,56 @@ static bool self_test(void)
 		}
 	close_operands();
 	if (!t || !good)
-		say(1, "%s: wrong result in the self test, everything stays on the CPU", device.name);
+		say(1, "%s: %s, everything stays on the CPU", device.name, t ? "wrong result in the self test" : "the self test did not finish");
 	return t && good;
 }
 
 /* Only the main thread starts Vulkan. The driver registers exit handlers until the very end of its start, and they run before any of
  * ours that is older. So if main() returned while another thread is starting Vulkan, the driver would be taken down in the middle, and
- * the program would crash. In the main thread that cannot happen. Until then other threads use the CPU. */
+ * the program would crash. In the main thread that cannot happen. Until then other threads use the CPU.
+ * They never wait for the start: it needs the lock of the dynamic loader, and a thread that runs the constructor of a library holds that
+ * one. So the start does not take our lock either. Nobody else touches the GPU before the state is READY. */
 static bool may_start(void) { return gettid() == getpid(); }
 
 bool gpu_start(void)
 {
 	const int seen = atomic_load(&state);
-	if (atomic_load(&closing) || seen == READY || seen == DEAD)
-		return !atomic_load(&closing) && seen == READY;
-	if (seen == UNTOUCHED && !may_start())
-		return false;
-	pthread_mutex_lock(&lock);
-	int expected = UNTOUCHED;
-	if (atomic_compare_exchange_strong(&state, &expected, STARTING)) {
-		const double begin = now();
-		rate = FIRST_RATE;
-		const bool good = device_open(&device) && self_test() && atexit(before_exit) == 0; /* runs before the driver's own handlers */
-		expected = STARTING;
-		atomic_compare_exchange_strong(&state, &expected, good ? READY : DEAD);
-		if (good)
-			say(1, "%s, started in %.0f ms", device.name, (now() - begin) * 1e3);
-	}
-	pthread_mutex_unlock(&lock);
+	if (seen != UNTOUCHED || atomic_load(&closing) || !may_start())
+		return seen == READY && !atomic_load(&closing);
+	atomic_store(&state, STARTING);
+	const double begin = now();
+	rate = FIRST_RATE;
+	const bool good = device_open(&device) && self_test() && atexit(before_exit) == 0; /* runs before the driver's own handlers */
+	int expected = STARTING; /* or DEAD after an error in the self test */
+	atomic_compare_exchange_strong(&state, &expected, good ? READY : DEAD);
+	if (good)
+		say(1, "%s, started in %.0f ms", device.name, (now() - begin) * 1e3);
 	return atomic_load(&state) == READY;
 }
 
 double gpu_longest_job(void) { return longest; }
 const char *gpu_name(void) { return device.name; }
 
+/* Waits for its turn, but not for ever: the driver may load a part of itself during the other thread's product, and wait for the
+ * loader lock that this thread holds, because it runs the constructor of a library. */
+static bool take_turn(void)
+{
+	struct timespec until;
+	clock_gettime(CLOCK_MONOTONIC, &until);
+	until.tv_sec += config()->timeout_ms / 1000;
+	until.tv_nsec += (long)(config()->timeout_ms % 1000) * 1000000;
+	until.tv_sec += until.tv_nsec / 1000000000;
+	until.tv_nsec %= 1000000000;
+	return pthread_mutex_clocklock(&lock, CLOCK_MONOTONIC, &until) == 0;
+}
+
 /* q gets new steps if its data had to be copied. */
 bool gpu_begin(struct product *q)
 {
-	pthread_mutex_lock(&lock);
+	if (!take_turn()) {
+		say(1, "the GPU was busy for too long, the CPU does this product");
+		return false;
+	}
 	if (atomic_load(&state) == READY && !atomic_load(&closing) && gpu_columns(q)) {
 		if (open_operand(&source_a, &q->a, q) && open_operand(&source_b, &q->b, q))
 			return true;
