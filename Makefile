@@ -11,7 +11,7 @@ BLAS ?= -lopenblas
 GLSLANG ?= $(shell command -v glslangValidator || command -v glslang)
 
 FLAGS = -std=gnu17 -Wall -Wextra -Wshadow -fvisibility=hidden -fPIC -pthread -Isrc
-CORE = config threads profile gemm gpu device
+CORE = config threads profile gemm gpu jobs device
 TESTS = compare process fault numbers errors worker load
 PRIVATE = $(LIBDIR)/liftblas
 
@@ -24,9 +24,9 @@ build/%.h: shaders/%.comp
 build/plain/%.h: shaders/%.comp
 	@mkdir -p $(@D)
 	$(GLSLANG) -V --quiet --target-env vulkan1.3 -DPLAIN --vn $*_spirv $< -o $@
-build/%.o: src/%.c src/liftblas.h src/device.h build/pack.h build/multiply.h
+build/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/pack.h build/multiply.h
 	$(CC) $(FLAGS) -Ibuild $(CPPFLAGS) $(CFLAGS) -c $< -o $@
-build/plain/%.o: src/%.c src/liftblas.h src/device.h build/plain/pack.h build/plain/multiply.h
+build/plain/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/plain/pack.h build/plain/multiply.h
 	$(CC) $(FLAGS) -Ibuild/plain -DLIFTBLAS_PLAIN $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # nodelete: threads and exit handlers of the driver may still run when a program closes the library

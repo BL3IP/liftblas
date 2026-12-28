@@ -43,10 +43,10 @@ double profile_saving(const struct profile *, double m, double n, double k); /* 
 /* threads.c: work on the caller's thread and helpers that live only for this call */
 void parallel(size_t count, size_t bytes, void (*work)(void *context, size_t begin, size_t end), void *context);
 
-/* gpu.c: T = A * B. Element (i, p) of A is at a.data[i * a.row_step + p * a.depth_step].
+/* gpu.c, jobs.c: T = A * B. Element (i, p) of A is at a.data[i * a.row_step + p * a.depth_step].
  * Element (p, j) of B is at b.data[j * b.row_step + p * b.depth_step]. */
-struct operand { const float *data; size_t rows, row_step, depth_step; };
-struct product { struct operand a, b; size_t depth; };
+struct operand { const void *data; size_t rows, row_step, depth_step; };
+struct product { struct operand a, b; size_t depth, bytes; /* of one number */ };
 bool gpu_start(void);                       /* false: no usable GPU in this process, or not yet: only the main thread starts it */
 bool gpu_begin(struct product *);           /* takes the GPU and makes A and B visible to it. false: use the CPU, nothing to end */
 size_t gpu_columns(const struct product *); /* how many columns of T fit into memory at once, 0: none */

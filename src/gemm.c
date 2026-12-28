@@ -64,7 +64,7 @@ size_t gemm_run(const struct gemm *g)
 	struct product q = {
 		.a = {g->a, g->m, g->transposed_a ? g->lda : 1, g->transposed_a ? 1 : g->lda},
 		.b = {g->b, g->n, g->transposed_b ? 1 : g->ldb, g->transposed_b ? g->ldb : 1},
-		.depth = g->k};
+		.depth = g->k, .bytes = sizeof(float)};
 	size_t done = 0, ld;
 	if (!gpu_begin(&q)) {
 		atomic_fetch_add(&failed, 1);
