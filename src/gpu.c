@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static const size_t DEPTH = 1024;              /* values of k that are packed at once */
 static const size_t LEAST_DEPTH = 64, LEAST_COLUMNS = 256; /* with less memory than this the GPU is no use */
@@ -59,7 +60,7 @@ __attribute__((constructor)) static void watch_fork(void) { pthread_atfork(NULL,
 /* Runs before the driver's own clean-up. Later calls, from destructors for example, use the CPU. Another thread may be in a
  * product: it stops after the jobs that it has submitted. The lock is given back, because threads that wait for it must go on.
  * The wait has an end, because exit() may have been called by a signal handler of the very thread that holds the lock. */
-void gpu_before_exit(void)
+static void before_exit(void)
 {
 	const struct timespec pause = {0, 1000000};
 	atomic_store(&closing, true);
@@ -375,19 +376,24 @@ static bool self_test(void)
 	return t && good;
 }
 
+/* Only the main thread starts Vulkan. The driver registers exit handlers until the very end of its start, and they run before any of
+ * ours that is older. So if main() returned while another thread is starting Vulkan, the driver would be taken down in the middle, and
+ * the program would crash. In the main thread that cannot happen. Until then other threads use the CPU. */
+static bool may_start(void) { return gettid() == getpid(); }
+
 bool gpu_start(void)
 {
 	const int seen = atomic_load(&state);
 	if (atomic_load(&closing) || seen == READY || seen == DEAD)
 		return !atomic_load(&closing) && seen == READY;
+	if (seen == UNTOUCHED && !may_start())
+		return false;
 	pthread_mutex_lock(&lock);
 	int expected = UNTOUCHED;
 	if (atomic_compare_exchange_strong(&state, &expected, STARTING)) {
 		const double begin = now();
 		rate = FIRST_RATE;
-		/* Handlers run in reverse order, and ours must run before those of the driver, also if exit() comes during the start.
-		 * So it is registered again after each step that may have added one: here, and twice in device_open(). */
-		const bool good = atexit(gpu_before_exit) == 0 && device_open(&device) && self_test() && atexit(gpu_before_exit) == 0;
+		const bool good = device_open(&device) && self_test() && atexit(before_exit) == 0; /* runs before the driver's own handlers */
 		expected = STARTING;
 		atomic_compare_exchange_strong(&state, &expected, good ? READY : DEAD);
 		if (good)

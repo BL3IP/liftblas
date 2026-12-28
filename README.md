@@ -69,13 +69,15 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names
 - **Threads.** Products of several threads run on the GPU one after the other. A thread waits for its turn, even if the CPU would have been faster than waiting.
 - **Names.** The library exports eight names of BLAS functions. A program that looks for one of them with `dlsym(RTLD_DEFAULT, ...)` finds it, even if no BLAS has it. Calling it then ends the program with a message.
 - **fork().** A child of a process that has already used the GPU stays on the CPU. **It must end with `_exit()` or `exec()`**, as the children of Python's `multiprocessing` do. A normal `exit()` can hang in the Vulkan driver, which waits for threads that only the parent has. `LIFTBLAS=off`, or a fork before the first large product, avoids this. A child that is made before that can use the GPU.
-- **Exit during the start.** If one thread ends the program while another one is just starting Vulkan (some 20 to 100 ms, once per program), the program can crash at its end, because the driver takes itself down while it is still starting.
+- **Only the main thread starts Vulkan.** Products of other threads stay on the CPU until the main thread has made a large product of its own. So a program that multiplies only in other threads does not use the GPU at all. The reason: if `main()` returned while another thread is starting Vulkan, the driver would crash the program. What is left is a program where another thread calls `exit()` during the start in the main thread, some 20 to 100 ms once per program.
 
 ## Tests
 
 `make check` works on any Linux computer. `make check-gpu` needs the matrix units and fails if a product comes back to the CPU. The tests compare with the product in double precision over all options and random shapes, with NaN and Inf, and check that nothing outside C is written. They also cover threads, `fork()`, cancelled threads, and calls while the program ends.
 
 With a software driver such as lavapipe, 20 Vulkan functions fail on purpose, each one once at every place where it is called. `vkGetFenceStatus` and the query of the matrix shapes are not among them. **These injected faults, and forks and exits during a job, never run on a real GPU.** They abandon running jobs, and under macOS they are suspected of a kernel panic in the GPU driver. For the same reason the source does not compile for macOS.
+
+Two things have no test: the message when a BLAS function is called that no loaded library has, and that the paths of the profile are ignored in programs with raised rights.
 
 Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2, but not for FP32. So the CI uses a test build that replaces the matrix instruction by ordinary shader code. The instruction itself is tested only on real hardware.
 

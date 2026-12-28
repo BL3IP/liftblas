@@ -31,7 +31,7 @@ static int threads(void)
 {
 	pthread_t t[8];
 	bool right[8];
-	int bad = 0;
+	int bad = !exact_run(&large, false); /* only the main thread starts Vulkan */
 	for (int i = 0; i < 8; i++)
 		right[i] = true, pthread_create(&t[i], NULL, work, &right[i]);
 	for (int i = 0; i < 8; i++)
@@ -61,9 +61,9 @@ static int fork_during(void)
 {
 	pthread_t t;
 	bool right = true;
-	int bad = 0;
+	int bad = !exact_run(&large, false);
 	pthread_create(&t, NULL, work_until_stopped, &right);
-	for (int i = 0; i < 30; i++) /* the first ones fall into the start of Vulkan */
+	for (int i = 0; i < 30; i++)
 		usleep(i * 1000), bad += in_child(true);
 	stop = true;
 	pthread_join(t, NULL);
@@ -105,16 +105,18 @@ static void *small_work_until_stopped(void *right)
 	return NULL;
 }
 
-static int exit_with_pool(int microseconds)
+static int exit_with_pool(int microseconds, bool start)
 {
 	atexit(join_pool);
+	if (start && !exact_run(&small, false))
+		return 1;
 	for (int i = 0; i < POOL; i++)
 		pthread_create(&pool[i], NULL, small_work_until_stopped, &pool_right);
 	usleep(microseconds);
 	return 0;
 }
 /* The moment of the exit decides, so there are many. */
-static int exits(int first, int step, int count)
+static int exits(int first, int step, int count, bool start)
 {
 	int status;
 	for (int i = 0; i < count; i++) {
@@ -122,15 +124,24 @@ static int exits(int first, int step, int count)
 		const pid_t pid = fork();
 		if (pid == 0) {
 			alarm(20);
-			exit(exit_with_pool(first + i * step));
+			exit(exit_with_pool(first + i * step, start));
 		}
 		if (waitpid(pid, &status, 0) != pid || status)
 			return printf("  exit after %d us: %s\n", first + i * step, WIFSIGNALED(status) ? "hung or crashed" : "wrong"), 1;
 	}
 	return 0;
 }
-static int pool_at_exit(void) { return exits(400000, 1370, 60); }
-static int exit_while_starting(void) { return exits(0, 4000, 25); }
+static int pool_at_exit(void) { return exits(50000, 1370, 60, true); }
+
+/* The products come from other threads only, and main() returns after 0 to 96 ms. If one of them started Vulkan, that would be in the
+ * middle of the start. */
+static int exit_while_starting(void)
+{
+	for (int round = 0; round < 30; round++)
+		if (exits(0, 4000, 25, false))
+			return 1;
+	return 0;
+}
 
 /* Working buffers that end with a page: does a shader read beyond the end? It crashes if the next page is free. That depends on the
  * layout of the memory, so each try is a new program: children of fork() all have the same layout. */
@@ -163,6 +174,8 @@ static void *work_until_cancelled(void *unused)
 /* A cancelled thread must not take the GPU with it. */
 static int cancelled(void)
 {
+	if (!exact_run(&large, false))
+		return 1;
 	for (int i = 0; i < 10; i++) {
 		pthread_t t;
 		pthread_create(&t, NULL, work_until_cancelled, NULL);
@@ -191,13 +204,13 @@ int main(int argc, char **argv)
 		{"fork during products", fork_during, true}, {"call from atexit", at_exit, false}, {"call from a destructor", destructor, false},
 		{"pool that ends at exit", pool_at_exit, true},
 		{"cancelled thread", cancelled, true}, {"buffers of whole pages", whole_pages, true},
-		{"exit while Vulkan starts", exit_while_starting, true} /* a known limit, see the README: only runs if asked for by its number */};
+		{"exit while threads begin", exit_while_starting, true}};
 	int bad = 0, status;
 	small = exact_new(90, 80, 70), large = exact_new(300, 310, 320);
 	if (argc > 1 && !strcmp(argv[1], "one"))
 		return !exact_run(&large, false);
 	const size_t count = sizeof(cases) / sizeof(cases[0]);
-	const size_t first = argc > 1 ? strtoul(argv[1], NULL, 10) : 0, end = argc > 1 ? first + 1 : count - 1;
+	const size_t first = argc > 1 ? strtoul(argv[1], NULL, 10) : 0, end = argc > 1 ? first + 1 : count;
 	const bool risk = !getenv("LD_PRELOAD") || software_only();
 	for (size_t i = first; i < end; i++) {
 		if (i >= count || (cases[i].risky && !risk)) {
@@ -207,7 +220,7 @@ int main(int argc, char **argv)
 		fflush(NULL);
 		const pid_t pid = fork();
 		if (pid == 0) {
-			alarm(120);
+			alarm(300);
 			exit(cases[i].run());
 		}
 		if (waitpid(pid, &status, 0) != pid)

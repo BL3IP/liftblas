@@ -3,7 +3,6 @@
 #include "pack.h"
 #include <dlfcn.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -30,7 +29,7 @@ static VkInstance create_instance(PFN_vkGetInstanceProcAddr *get)
 		.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO, .pApplicationName = "LiftBLAS", .apiVersion = VK_API_VERSION_1_3};
 	const VkInstanceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &application};
 	VkInstance instance = NULL;
-	if (!create || create(&info, NULL, &instance) != VK_SUCCESS || atexit(gpu_before_exit))
+	if (!create || create(&info, NULL, &instance) != VK_SUCCESS)
 		return NULL;
 #define LOAD(name) if (!(name = (PFN_##name)(*get)(instance, #name))) return NULL;
 	INSTANCE_FUNCTIONS(LOAD)
@@ -147,7 +146,7 @@ static bool create_device(struct device *d, uint32_t family)
 	const VkDeviceCreateInfo info = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &v12,
 		.queueCreateInfoCount = 1, .pQueueCreateInfos = &queue, .enabledExtensionCount = count,
 		.ppEnabledExtensionNames = extensions, .pEnabledFeatures = &basic};
-	if (vkCreateDevice(d->physical, &info, NULL, &d->handle) != VK_SUCCESS || atexit(gpu_before_exit))
+	if (vkCreateDevice(d->physical, &info, NULL, &d->handle) != VK_SUCCESS)
 		return false;
 #define LOAD(name) if (!(name = (PFN_##name)vkGetDeviceProcAddr(d->handle, #name))) return false;
 	DEVICE_FUNCTIONS(LOAD)

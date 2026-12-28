@@ -46,13 +46,12 @@ void parallel(size_t count, size_t bytes, void (*work)(void *context, size_t beg
  * Element (p, j) of B is at b.data[j * b.row_step + p * b.depth_step]. */
 struct operand { const float *data; size_t rows, row_step, depth_step; };
 struct product { struct operand a, b; size_t depth; };
-bool gpu_start(void);                       /* false: no usable GPU in this process, now or later */
+bool gpu_start(void);                       /* false: no usable GPU in this process, or not yet: only the main thread starts it */
 bool gpu_begin(struct product *);           /* takes the GPU and makes A and B visible to it. false: use the CPU, nothing to end */
 size_t gpu_columns(const struct product *); /* how many columns of T fit into memory at once, 0: none */
 const float *gpu_multiply(const struct product *, size_t first_column, size_t columns, size_t *ld); /* NULL: failed */
 void gpu_end(void);
 const char *gpu_name(void);
-void gpu_before_exit(void);                 /* for atexit() */
 double gpu_longest_job(void);               /* s */
 
 /* gemm.c: C = alpha op(A) op(B) + beta C, column-major */
