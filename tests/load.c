@@ -13,8 +13,8 @@ int delay_ms, rounds = 1, plugin_right;
 
 static void *load(void *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
 
-/* one place that calls: LiftBLAS remembers the CPU library for each */
-__attribute__((noinline)) static bool run(const struct exact *e) { return exact_run(e, 0); }
+/* one place that calls: LiftBLAS remembers the CPU library for each. noipa: the compiler must not make copies */
+__attribute__((noipa)) static bool run(const struct exact *e) { return exact_run(e, 0); }
 
 int main(int argc, char **argv)
 {
