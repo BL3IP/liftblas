@@ -81,41 +81,53 @@ static int at_exit(void)
 
 /* Threads that calculate until an exit handler stops them and waits for them, as thread pools do. The handler is older than Vulkan,
  * so it runs after the library has said goodbye to the GPU: no thread may hang there. */
-static pthread_t pool[4];
+enum { POOL = 16 };
+static pthread_t pool[POOL];
 static bool pool_right = true;
 static void join_pool(void)
 {
 	stop = true;
-	for (int i = 0; i < 4; i++)
+	for (int i = 0; i < POOL; i++)
 		pthread_join(pool[i], NULL);
 	if (!pool_right)
 		_exit(1);
 }
 
+/* Small products: most threads are then on the way to the GPU, not in a product, at any moment. */
+static void *small_work_until_stopped(void *right)
+{
+	while (!stop)
+		if (!exact_run(&small, false))
+			*(bool *)right = false;
+	return NULL;
+}
+
 static int exit_with_pool(int microseconds)
 {
 	atexit(join_pool);
-	for (int i = 0; i < 4; i++)
-		pthread_create(&pool[i], NULL, work_until_stopped, &pool_right);
+	for (int i = 0; i < POOL; i++)
+		pthread_create(&pool[i], NULL, small_work_until_stopped, &pool_right);
 	usleep(microseconds);
 	return 0;
 }
-static int pool_at_exit(void) { return exit_with_pool(700000); }
-
-static int exit_while_starting(void)
+/* The moment of the exit decides, so there are many. */
+static int exits(int first, int step, int count)
 {
-	int bad = 0, status;
-	for (int i = 0; i < 25; i++) {
+	int status;
+	for (int i = 0; i < count; i++) {
 		fflush(NULL);
 		const pid_t pid = fork();
 		if (pid == 0) {
 			alarm(20);
-			exit(exit_with_pool(i * 4000));
+			exit(exit_with_pool(first + i * step));
 		}
-		bad += waitpid(pid, &status, 0) != pid || status != 0;
+		if (waitpid(pid, &status, 0) != pid || status)
+			return printf("  exit after %d us: %s\n", first + i * step, WIFSIGNALED(status) ? "hung or crashed" : "wrong"), 1;
 	}
-	return bad ? printf("  %d of 25 went wrong\n", bad), 1 : 0;
+	return 0;
 }
+static int pool_at_exit(void) { return exits(400000, 1370, 60); }
+static int exit_while_starting(void) { return exits(0, 4000, 25); }
 
 static void *work_until_cancelled(void *unused)
 {
