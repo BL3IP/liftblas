@@ -22,7 +22,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* for everything below
 static struct device device;
 static struct buffer packed_a, packed_b, result;   /* kept from call to call */
 static struct buffer source_a, source_b;           /* of the running call: imported, or a copy */
-static double rate, last_done;
+static double rate, last_done, longest;
 static int open_slot = -1;
 
 struct pack_push { uint64_t src, dst, row_step, depth_step; uint32_t rows, used, depth, zero; };
@@ -80,6 +80,7 @@ static bool wait_for(struct slot *s)
 	const double done = now(), begin = s->submitted > last_done ? s->submitted : last_done;
 	if (early && done > begin) { /* else it finished long ago and the time says nothing */
 		const double seen = s->flops / (done - begin);
+		longest = fmax(longest, done - begin);
 		rate = fmin(fmax(seen, rate / 2), rate * 2);
 	}
 	last_done = done;
@@ -365,6 +366,7 @@ bool gpu_start(void)
 	return atomic_load(&state) == READY;
 }
 
+double gpu_longest_job(void) { return longest; }
 const char *gpu_name(void) { return device.name; }
 
 /* q gets new steps if its data had to be copied. */

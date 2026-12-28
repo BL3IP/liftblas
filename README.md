@@ -1,0 +1,82 @@
+# LiftBLAS
+
+LiftBLAS runs the large FP32 matrix products (SGEMM) of a Linux program on the GPU, through Vulkan cooperative matrices. The program is not changed and not recompiled. All other calls go to the CPU BLAS as before, and so does every product that the GPU cannot do faster.
+
+It was made for the Apple M5 Max under Linux, where the GPU has matrix units that no BLAS library used.
+
+@RESULTS@
+
+## Use
+
+```
+make && sudo make install                 # or build the RPM, see below
+liftblas-calibrate                        # once: measures this computer, about a minute
+liftblas python3 my_program.py            # this program uses the GPU
+LIFTBLAS_VERBOSE=1 liftblas python3 my_program.py   # and says how many products went there
+```
+
+You need a C compiler, make, glslang and the Vulkan headers to build, and a Vulkan 1.3 driver with FP32 cooperative matrices to win anything. Without one, everything stays on the CPU.
+
+Installing changes nothing for programs that are started without `liftblas`. `sudo make uninstall` removes the three installed files, and `rm -r ~/.cache/liftblas` the profile.
+
+**Fedora package:** put a source archive into `~/rpmbuild/SOURCES` and run `rpmbuild -bb packaging/liftblas.spec`. The CI file shows the exact commands.
+
+| Variable | Meaning |
+|---|---|
+| `LIFTBLAS` | `auto` (default), `off`, or `force`: every valid product goes to the GPU, for tests |
+| `LIFTBLAS_VERBOSE` | `1`: a summary at the end and the reason if the GPU is not used. `2`: also one line per product. Default: silent |
+| `LIFTBLAS_MIN_SIZE` | products with a cube root of m n k below this stay on the CPU |
+| `LIFTBLAS_MAX_MEMORY` | GPU memory for this library in MiB, default 1024. It keeps what it has used until the program ends |
+| `LIFTBLAS_TIMEOUT` | longest wait for one job in ms, default 10000 |
+| `LIFTBLAS_PROFILE` | another place for the profile |
+
+`OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` and the CPU affinity also limit the threads of LiftBLAS (8 at most).
+
+## Who gets a product
+
+The time on both sides is estimated from m, n and k: the CPU by its best rate, the GPU by a cost per call, per byte of A and B, per byte of C, and per operation. `liftblas-calibrate` measures these numbers. It then raises a safety margin until every measured shape that goes to the GPU is at least 1.1 times faster there, with the median of 9 alternating runs and everything included. A GPU that was never measured gets nothing.
+
+Starting Vulkan takes longer than many products. So the first products stay on the CPU, until the time that the GPU would have saved is as long as the start.
+
+## How it works
+
+1. A and B are made visible to the GPU without a copy, if the driver allows it. If not, for example for a file that is mapped read-only, they are copied.
+2. One shader packs op(A) and op(B) into panels in GPU memory. It covers all transposes, both storage orders and all leading dimensions.
+3. A second shader multiplies the panels with the matrix units. Work is submitted in pieces of about 10 ms, because the desktop uses the same GPU.
+4. The result lands in memory of LiftBLAS. When all of it is there, CPU threads compute C = beta C + alpha T.
+
+**The GPU never writes into memory of the program.** After any failure (no memory, lost device, timeout) C is unchanged and the CPU does the product. If the result does not fit into the memory limit, C is written in blocks of whole columns, each one after its part is complete. The CPU then does only the columns that are left.
+
+## What programs can use it
+
+| Program calls | Works |
+|---|---|
+| `sgemm_`, `cblas_sgemm` from FlexiBLAS, OpenBLAS or another library | yes |
+| the same names with 64-bit integers from `libflexiblas64`, `libopenblas64` and their variants on Fedora | yes, recognised by the file name |
+| `sgemm_64_`, `cblas_sgemm64_` (OpenBLAS with a suffix) | yes |
+| `scipy_...` names of the OpenBLAS inside NumPy and SciPy wheels | yes |
+| BLAS linked statically into the program, or found with `dlsym` (Julia, `ctypes`) | no |
+| products that a BLAS library starts inside itself, such as LAPACK in OpenBLAS | no |
+| `ssyrk`, which NumPy uses for `a @ a.T`, `sgemmt`, `strsm` and all others | no, CPU |
+| FP64, FP16, complex numbers | no, CPU |
+
+No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names.
+
+## What is different from a CPU BLAS
+
+@DIFFERENCES@
+- **Overlap.** BLAS forbids that C overlaps A or B. A program that does it anyway gets a wrong result from every library, and possibly a different wrong one from this library, above all when the CPU takes over in the middle.
+- **Threads.** Products of several threads run on the GPU one after the other.
+- **fork().** A child of a process that has already used the GPU stays on the CPU. A child that is made before that can use the GPU.
+
+## Tests
+
+`make check` works on any computer. `make check-gpu` needs the matrix units. The tests compare with the product in double precision over all options and random shapes, with NaN and Inf, and check that nothing outside C is written. They let every Vulkan call that can fail do so once, at each place where it is called. They also cover threads, `fork()`, and calls while the program ends.
+
+Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2, but not for FP32. So the CI uses a test build that replaces the matrix instruction by ordinary shader code. The instruction itself is tested only on real hardware.
+
+@NOTTESTED@
+
+## Licence
+
+BSD-3-Clause. The panels follow the well-known way of [GotoBLAS](https://dl.acm.org/doi/10.1145/1356052.1356053). No code was taken from other projects.

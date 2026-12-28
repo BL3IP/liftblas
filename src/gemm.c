@@ -87,5 +87,6 @@ size_t gemm_run(const struct gemm *g)
 
 void gemm_summary(void)
 {
-	say(1, "%lu products on the GPU, %lu came back to the CPU", atomic_load(&offloaded), atomic_load(&failed));
+	say(1, "%lu products on the GPU, %lu came back to the CPU, longest job %.1f ms", atomic_load(&offloaded), atomic_load(&failed),
+	    gpu_longest_job() * 1e3);
 }

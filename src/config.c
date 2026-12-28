@@ -1,4 +1,9 @@
+#define _GNU_SOURCE
 #include "liftblas.h"
+#include <locale.h>
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,13 +25,23 @@ static const char *variable(const char *name)
 	return value && *value ? value : NULL;
 }
 
+double read_number(const char *text, char **end)
+{
+	const locale_t plain = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+	if (!plain)
+		return strtod(text, end);
+	const double value = strtod_l(text, end, plain);
+	freelocale(plain);
+	return value;
+}
+
 static double number(const char *name, double fallback, double low, double high)
 {
 	const char *text = variable(name);
 	char *end;
 	if (!text)
 		return fallback;
-	double value = strtod(text, &end);
+	double value = read_number(text, &end);
 	if (*end || !(value >= low && value <= high)) {
 		fprintf(stderr, "liftblas: %s=%s ignored, expected a number from %.0f to %.0f\n", name, text, low, high);
 		return fallback;

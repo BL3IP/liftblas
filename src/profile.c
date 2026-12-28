@@ -46,7 +46,7 @@ static bool read_file(struct profile *p)
 			snprintf(p->device, sizeof(p->device), "%s", value);
 		for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++)
 			if (!strcmp(name, numbers[i].name))
-				*numbers[i].to = strtod(value, NULL);
+				*numbers[i].to = read_number(value, NULL);
 	}
 	fclose(file);
 	if (!sensible(p))

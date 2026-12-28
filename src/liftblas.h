@@ -16,6 +16,7 @@ struct config {
 	const char *profile;  /* file written by liftblas-calibrate, or NULL */
 };
 const struct config *config(void);
+double read_number(const char *text, char **end); /* with a decimal point, whatever the locale of the program */
 void say(int level, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 /* profile.c: what the CPU and the GPU need for a product, and so which one gets it */
@@ -48,6 +49,7 @@ size_t gpu_columns(const struct product *); /* how many columns of T fit into me
 const float *gpu_multiply(const struct product *, size_t first_column, size_t columns, size_t *ld); /* NULL: failed */
 void gpu_end(void);
 const char *gpu_name(void);
+double gpu_longest_job(void);               /* s */
 
 /* gemm.c: C = alpha op(A) op(B) + beta C, column-major */
 struct gemm {

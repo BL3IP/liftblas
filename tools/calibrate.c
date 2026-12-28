@@ -125,7 +125,7 @@ static bool write_profile(const struct profile *p)
 
 static c_sgemm *open_cpu_library(const char *name)
 {
-	static const char *const usual[] = {"libflexiblas.so.3", "libopenblas.so.0", "libopenblasp.so.0", "libblas.so.3"};
+	static const char *const usual[] = {"libflexiblas.so.3", "libopenblas.so.0", "libopenblaso.so.0", "libopenblasp.so.0", "libblas.so.3"};
 	void *library = name ? dlopen(name, RTLD_NOW) : NULL;
 	for (size_t i = 0; !name && !library && i < sizeof(usual) / sizeof(usual[0]); i++)
 		library = dlopen(name = usual[i], RTLD_NOW), name = library ? name : NULL;
@@ -189,6 +189,7 @@ int main(int argc, char **argv)
 		printf("%7d %7d %7d %10.3f %10.3f %10.0f %10.0f %7.2f %9.3f  %s\n", s->m, s->n, s->k, s->cpu * 1e3, s->gpu * 1e3, gigaflop / s->cpu,
 		       gigaflop / s->gpu, s->cpu / s->gpu, profile_gpu_time(&p, s->m, s->n, s->k) * 1e3, gpu ? "GPU" : "CPU");
 	}
+	printf("# longest job on the GPU: %.1f ms\n", gpu_longest_job() * 1e3);
 	printf("# rule (at least %.1f times faster on the GPU, or it stays on the CPU): %s\n", RULE, kept ? "kept" : "BROKEN");
 	return only_print ? !kept : !write_profile(&p);
 }
