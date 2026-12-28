@@ -48,14 +48,28 @@ faulty() { with LIFTBLAS_MAX_MEMORY=1 LD_LIBRARY_PATH="$PWD/build/fault_loader${
 real=${REAL_VULKAN:-$(ldconfig -p | sed -n 's/.*libvulkan.so.1 .*=> //p' | head -1)}
 
 # LIFTBLAS=auto with a profile that calls the CPU very slow. Auto never takes a software driver, so the loader for tests hides that.
-printf 'device = %s\ncpu_rate = 1e7\ngpu_rate = 1e15\ncall_cost = 0\nin_cost = 0\nout_cost = 0\nstart_cost = 0\nmargin = 1\n' "$device" > "$out/profile"
-auto() { "$@" LIFTBLAS=auto LIFTBLAS_VERBOSE=1 LIFTBLAS_MAX_MEMORY=1024 LIFTBLAS_PROFILE="$out/profile" build/compare 6 > "$out/auto" 2>&1; }
-if [ $software = 1 ]; then auto faulty FAULT_DISCRETE=1; else auto with; fi
-result $? "LIFTBLAS=auto with a profile"
-set -- $(gpu_products "$out/auto")
-[ "${1:-0}" -gt 0 ] && [ "${2:-1}" -eq 0 ]; result $? "it used the GPU for ${1:-0} products"
+profile() { printf 'device = %s\ncpu_rate = 1e7\ngpu_rate = 1e15\ncall_cost = 0\nin_cost = 0\nout_cost = 0\nstart_cost = 0\nmargin = 1\n' "$1" > "$out/profile"; }
+# auto GPU|CPU NAME [VARIABLE=...]: everything must be right, and the products must be done there
+auto() {
+	place=$1 name=$2; shift 2
+	set -- LIFTBLAS=auto LIFTBLAS_VERBOSE=1 LIFTBLAS_MAX_MEMORY=1024 LIFTBLAS_PROFILE="$out/profile" "$@" build/compare 6
+	if [ $software = 1 ]; then faulty FAULT_DISCRETE=1 "$@"; else with "$@"; fi > "$out/auto" 2>&1
+	rc=$?; set -- $(gpu_products "$out/auto")
+	if [ $place = GPU ]; then [ $rc = 0 ] && [ "${1:-0}" -gt 0 ] && [ "${2:-1}" -eq 0 ]; else [ $rc = 0 ] && [ "$1 $2" = "0 0" ]; fi
+	result $? "$name: ${1:-?} products on the GPU"
+}
+profile "$device"
+auto GPU "LIFTBLAS=auto with a profile"
+auto CPU "LIFTBLAS=off with the same profile" LIFTBLAS=off
+! grep -q "started in" "$out/auto"; result $? "LIFTBLAS=off does not start Vulkan"
+profile "Another GPU"
+auto CPU "LIFTBLAS=auto with the profile of another GPU"
 
 [ $software = 1 ] || { echo "SKIPPED injected faults: only with a software driver"; exit $bad; }
+faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 FAULT_WRONG=1 build/compare 7 > "$out/wrong" 2>&1; result $? "a GPU that computes one wrong number: all results are right"
+grep -q "wrong result in the self test" "$out/wrong" && [ "$(gpu_products "$out/wrong")" = "0 0" ]; result $? "it is refused at the start"
+faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 LIFTBLAS_MAX_MEMORY=1024 FAULT_NO_IMPORT=1 build/compare 8 > "$out/copy" 2>&1; result $? "a GPU that cannot see the memory of the program: A and B are copied"
+set -- $(gpu_products "$out/copy"); [ "${1:-0}" -gt 0 ] && [ "${2:-1}" -eq 0 ]; result $? "${1:-0} products with copies on the GPU"
 faulty LIFTBLAS=force LIFTBLAS_VERBOSE=2 build/fault > "$out/fault" 2> "$out/blocks"; result $? "one Vulkan call fails, each once"
 cat "$out/fault"
 # The product with 1100 columns: how many were finished when the CPU took over, and how often. Each number of blocks must appear.

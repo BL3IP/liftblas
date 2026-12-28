@@ -1,5 +1,6 @@
 /* A Vulkan loader for tests: it passes everything on to the real one, but lets the n-th call of one function fail.
- * It also counts the memory that is not imported, and FAULT_DISCRETE=1 makes it call every device a graphics card.
+ * It also counts the memory that is not imported, and three variables change the device:
+ * FAULT_DISCRETE=1 calls it a graphics card, FAULT_WRONG=1 makes one number of each result wrong, FAULT_NO_IMPORT=1 refuses all imports.
  * It is built as libvulkan.so.1 and found through LD_LIBRARY_PATH, so the library under test needs no code for this. */
 #include <dlfcn.h>
 #include <stdatomic.h>
@@ -40,14 +41,11 @@ static int due(const char *function) { return !strcmp(function, target) && (atom
 	X(vkAllocateCommandBuffers, (VkDevice a, const VkCommandBufferAllocateInfo *b, VkCommandBuffer *c), (a, b, c)) \
 	X(vkCreateFence, (VkDevice a, const VkFenceCreateInfo *b, const VkAllocationCallbacks *c, VkFence *d), (a, b, c, d)) \
 	X(vkResetFences, (VkDevice a, uint32_t b, const VkFence *c), (a, b, c)) \
-	X(vkWaitForFences, (VkDevice a, uint32_t b, const VkFence *c, VkBool32 d, uint64_t e), (a, b, c, d, e)) \
 	X(vkBeginCommandBuffer, (VkCommandBuffer a, const VkCommandBufferBeginInfo *b), (a, b)) \
 	X(vkEndCommandBuffer, (VkCommandBuffer a), (a)) \
 	X(vkQueueSubmit, (VkQueue a, uint32_t b, const VkSubmitInfo *c, VkFence d), (a, b, c, d)) \
 	X(vkCreateBuffer, (VkDevice a, const VkBufferCreateInfo *b, const VkAllocationCallbacks *c, VkBuffer *d), (a, b, c, d)) \
-	X(vkMapMemory, (VkDevice a, VkDeviceMemory b, VkDeviceSize c, VkDeviceSize d, VkMemoryMapFlags e, void **f), (a, b, c, d, e, f)) \
-	X(vkBindBufferMemory, (VkDevice a, VkBuffer b, VkDeviceMemory c, VkDeviceSize d), (a, b, c, d)) \
-	X(vkGetMemoryHostPointerPropertiesEXT, (VkDevice a, VkExternalMemoryHandleTypeFlagBits b, const void *c, VkMemoryHostPointerPropertiesEXT *d), (a, b, c, d))
+	X(vkBindBufferMemory, (VkDevice a, VkBuffer b, VkDeviceMemory c, VkDeviceSize d), (a, b, c, d))
 #define WRAP(name, parameters, arguments) \
 	static PFN_##name real_##name; \
 	static VkResult VKAPI_CALL wrap_##name parameters { return due(#name) ? result : real_##name arguments; }
@@ -56,7 +54,10 @@ FUNCTIONS(WRAP)
 static PFN_vkAllocateMemory real_vkAllocateMemory;
 static PFN_vkFreeMemory real_vkFreeMemory;
 static PFN_vkGetPhysicalDeviceProperties2 real_vkGetPhysicalDeviceProperties2;
-static struct { VkDeviceMemory memory; size_t size; } owned[64]; /* the library calls these two with its lock held */
+static PFN_vkWaitForFences real_vkWaitForFences;
+static PFN_vkMapMemory real_vkMapMemory;
+static PFN_vkGetMemoryHostPointerPropertiesEXT real_vkGetMemoryHostPointerPropertiesEXT;
+static struct { VkDeviceMemory memory; size_t size; float *mapped; } owned[64]; /* the library calls all of this with its lock held */
 
 static VkResult VKAPI_CALL wrap_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo *info, const VkAllocationCallbacks *a, VkDeviceMemory *memory)
 {
@@ -66,7 +67,7 @@ static VkResult VKAPI_CALL wrap_vkAllocateMemory(VkDevice device, const VkMemory
 	const VkResult r = due("vkAllocateMemory") ? result : real_vkAllocateMemory(device, info, a, memory);
 	for (int i = 0; r == VK_SUCCESS && !imported && i < 64; i++)
 		if (!owned[i].memory) {
-			owned[i].memory = *memory, owned[i].size = info->allocationSize;
+			owned[i].memory = *memory, owned[i].size = info->allocationSize, owned[i].mapped = NULL;
 			const size_t now = atomic_fetch_add(&in_use, owned[i].size) + owned[i].size;
 			atomic_store(&peak, now > atomic_load(&peak) ? now : atomic_load(&peak));
 			break;
@@ -80,6 +81,32 @@ static void VKAPI_CALL wrap_vkFreeMemory(VkDevice device, VkDeviceMemory memory,
 		if (memory && owned[i].memory == memory)
 			owned[i].memory = VK_NULL_HANDLE, atomic_fetch_sub(&in_use, owned[i].size);
 	real_vkFreeMemory(device, memory, a);
+}
+
+static VkResult VKAPI_CALL wrap_vkMapMemory(VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void **data)
+{
+	const VkResult r = due("vkMapMemory") ? result : real_vkMapMemory(device, memory, offset, size, flags, data);
+	for (int i = 0; r == VK_SUCCESS && i < 64; i++)
+		if (owned[i].memory == memory)
+			owned[i].mapped = *data;
+	return r;
+}
+
+static VkResult VKAPI_CALL wrap_vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all, uint64_t timeout)
+{
+	const VkResult r = due("vkWaitForFences") ? result : real_vkWaitForFences(device, count, fences, all, timeout);
+	for (int i = 0; r == VK_SUCCESS && getenv("FAULT_WRONG") && i < 64; i++)
+		if (owned[i].memory && owned[i].mapped)
+			owned[i].mapped[0] += 100;
+	return r;
+}
+
+static VkResult VKAPI_CALL wrap_vkGetMemoryHostPointerPropertiesEXT(VkDevice device, VkExternalMemoryHandleTypeFlagBits type, const void *data,
+                                                                    VkMemoryHostPointerPropertiesEXT *p)
+{
+	if (getenv("FAULT_NO_IMPORT"))
+		return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+	return due("vkGetMemoryHostPointerPropertiesEXT") ? result : real_vkGetMemoryHostPointerPropertiesEXT(device, type, data, p);
 }
 
 static void VKAPI_CALL wrap_vkGetPhysicalDeviceProperties2(VkPhysicalDevice device, VkPhysicalDeviceProperties2 *p)
@@ -97,6 +124,9 @@ static PFN_vkVoidFunction wrapped(const char *name, PFN_vkVoidFunction real)
 	FUNCTIONS(PICK)
 	PICK(vkAllocateMemory, , )
 	PICK(vkFreeMemory, , )
+	PICK(vkMapMemory, , )
+	PICK(vkWaitForFences, , )
+	PICK(vkGetMemoryHostPointerPropertiesEXT, , )
 	PICK(vkGetPhysicalDeviceProperties2, , )
 	return real;
 }

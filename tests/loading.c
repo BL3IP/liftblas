@@ -30,18 +30,9 @@ __attribute__((visibility("default"))) void *dlopen(const char *name, int flags)
 	return real(name, flags);
 }
 
-static float *turned(const float *x, int rows, int columns)
-{
-	float *y = malloc(4ul * rows * columns);
-	for (int j = 0; j < columns; j++)
-		for (int i = 0; i < rows; i++)
-			y[j + i * columns] = x[i + j * rows];
-	return y;
-}
-
 enum { RIGHT, WRONG, NOT_REACHED, NESTED };
 
-static int child(const struct exact *e, const float *at, const float *bt, int transposes, int fail)
+static int child(const struct exact *e, int transposes, int fail)
 {
 	void *loader = dlopen("libvulkan.so.1", RTLD_NOW);
 	((void (*)(const char *, int, int))dlsym(loader, "fault_arm"))("vkQueueSubmit", fail, -2);
@@ -50,7 +41,7 @@ static int child(const struct exact *e, const float *at, const float *bt, int tr
 	const float alpha = -2, beta = 3;
 	float *c = malloc(4ul * m * n);
 	memcpy(c, e->before, 4ul * m * n);
-	sgemm_(ta ? "T" : "N", tb ? "T" : "N", &m, &n, &k, &alpha, ta ? at : e->a, &lda, tb ? bt : e->b, &ldb, &beta, c, &m);
+	sgemm_(ta ? "T" : "N", tb ? "T" : "N", &m, &n, &k, &alpha, ta ? e->at : e->a, &lda, tb ? e->bt : e->b, &ldb, &beta, c, &m);
 	if (memcmp(c, e->want, 4ul * m * n))
 		return WRONG;
 	if (nested)
@@ -65,7 +56,6 @@ int main(int argc, char **argv)
 	if (!dlopen(argv[1], RTLD_NOW | RTLD_LOCAL))
 		return puts(dlerror()), 1;
 	const struct exact e = exact_new(420, 1100, 100);
-	const float *at = turned(e.a, e.m, e.k), *bt = turned(e.b, e.k, e.n);
 	int count[4] = {0}, lost = 0;
 	for (int transposes = 0; transposes < 4; transposes++)
 		for (int fail = 1; fail <= 40; fail++) {
@@ -73,7 +63,7 @@ int main(int argc, char **argv)
 			fflush(stdout);
 			const pid_t pid = fork();
 			if (pid == 0)
-				_exit(child(&e, at, bt, transposes, fail));
+				_exit(child(&e, transposes, fail));
 			waitpid(pid, &status, 0);
 			if (WIFEXITED(status))
 				count[WEXITSTATUS(status) & 3]++;

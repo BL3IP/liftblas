@@ -16,6 +16,9 @@ static const struct { const char *function; int result; } faults[] = {
 };
 enum { RIGHT = 0, WRONG = 1, NOT_REACHED = 2 };
 
+enum { PRODUCTS = 8 };
+static const int ways[PRODUCTS] = {0, 0, 0, 0, BY_ROW, TURNED_B, BY_ROW | TURNED_A, TURNED_A | TURNED_B};
+
 static int child(const struct exact *list, int count, const char *function, int n, int result)
 {
 	void *loader = dlopen(LOADER, RTLD_NOW);
@@ -25,7 +28,7 @@ static int child(const struct exact *list, int count, const char *function, int 
 		return puts("the Vulkan loader for tests is not in front"), WRONG;
 	arm(function, n, result);
 	for (int i = 0; i < count; i++)
-		if (!exact_run(&list[i], i == 4))
+		if (!exact_run(&list[i], ways[i]))
 			return WRONG;
 	return calls() < n ? NOT_REACHED : RIGHT;
 }
@@ -56,12 +59,12 @@ int main(void)
 		return puts("REFUSED: only with a software driver, never on a real GPU"), 1;
 	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
 	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
-	const struct exact wide = exact_new(420, 1100, 100), list[] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide};
+	const struct exact wide = exact_new(420, 1100, 100), list[PRODUCTS] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide, wide, wide, wide};
 	int points = 0, bad = 0, limit = 1;
 	fflush(stdout);
 	const pid_t first = fork();
 	if (first == 0)
-		_exit(limited(list, 5));
+		_exit(limited(list, PRODUCTS));
 	waitpid(first, &limit, 0);
 	for (size_t f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
 		int n = 1, status = 0;
@@ -69,7 +72,7 @@ int main(void)
 			fflush(stdout);
 			const pid_t pid = fork();
 			if (pid == 0)
-				_exit(child(list, 5, faults[f].function, n, faults[f].result));
+				_exit(child(list, PRODUCTS, faults[f].function, n, faults[f].result));
 			if (pid < 0 || waitpid(pid, &status, 0) != pid)
 				return perror("fork"), 1;
 			if (WIFEXITED(status) && WEXITSTATUS(status) == NOT_REACHED)
