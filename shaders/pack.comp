@@ -1,0 +1,26 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+/* Copies one operand into panels of WIDTH rows, padded with zeros. Element (r, p) of panel i goes to
+ * dst[i * depth * WIDTH + p * WIDTH + r]. One workgroup copies STEPS values of p.
+ * The source is src[r * row_step + p * depth_step], so one shader serves both operands and all transposes.
+ * Numbers are moved as integers: no bit of a NaN or a subnormal number changes here. */
+const uint STEPS = 16;
+layout(local_size_x_id = 0) in; /* WIDTH */
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Source { uint v; };
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Packed { uint v[]; };
+layout(push_constant) uniform Push {
+	uint64_t src, dst;            /* addresses */
+	uint64_t row_step, depth_step; /* in bytes */
+	uint rows, used, depth;       /* used: values of p in the source. depth: used, rounded up */
+};
+
+void main()
+{
+	const uint width = gl_WorkGroupSize.x, lane = gl_LocalInvocationID.x;
+	const uint row = gl_WorkGroupID.x * width + lane, first = gl_WorkGroupID.y * STEPS;
+	Packed panel = Packed(dst + uint64_t(gl_WorkGroupID.x) * depth * width * 4);
+	uint64_t from = src + row * row_step + first * depth_step;
+	for (uint p = first; p < min(first + STEPS, depth); p++, from += depth_step)
+		panel.v[p * width + lane] = row < rows && p < used ? Source(from).v : 0;
+}
