@@ -39,8 +39,8 @@ build/liftblas-calibrate: tools/calibrate.c $(CORE:%=build/%.o)
 
 $(TESTS:%=build/%): build/%: tests/%.c tests/exact.h tests/software.h
 	@mkdir -p $(@D)
-	$(CC) -std=gnu17 -Wall -Wextra -pthread $(CFLAGS) $(LDFLAGS) -o $@ $< $(BLAS) -ldl -lm
-build/load: CFLAGS += -rdynamic
+	$(CC) -std=gnu17 -Wall -Wextra -pthread $(SYMBOLS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BLAS) -ldl -lm
+build/load: SYMBOLS = -rdynamic # the plugin uses some of the program
 build/plugin.so: tests/plugin.c tests/exact.h
 	@mkdir -p $(@D)
 	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $<

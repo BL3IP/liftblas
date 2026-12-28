@@ -12,7 +12,14 @@ struct exact product;
 atomic_int inside;
 int delay_ms, rounds = 1, plugin_right;
 
-static void *load(void *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
+static void *load(void *name)
+{
+	void *library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
+	if (!library)
+		puts(dlerror());
+	atomic_store(&inside, 2); /* the constructor did that already, if there was one */
+	return library;
+}
 
 /* one place that calls: LiftBLAS remembers the CPU library for each. noipa: the compiler must not make copies */
 __attribute__((noipa)) static bool run(const struct exact *e) { return exact_run(e, 0); }
@@ -38,7 +45,7 @@ int main(int argc, char **argv)
 	while (busy && atomic_load(&inside) != 2);
 	pthread_join(t, &library);
 	if (!library)
-		return puts(dlerror()), 1;
+		return 1;
 	if (!vulkan_loaded())
 		return puts("the main thread did not start Vulkan"), 1;
 	printf("main thread %s, constructor %s\n", right ? "right" : "WRONG", plugin_right ? "right" : "WRONG");
