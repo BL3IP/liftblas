@@ -406,8 +406,8 @@ static bool self_test(void)
 bool gpu_start(void)
 {
 	const int seen = atomic_load(&state);
-	if (seen == READY || seen == DEAD || atomic_load(&closing))
-		return seen == READY;
+	if (atomic_load(&closing) || seen == READY || seen == DEAD)
+		return !atomic_load(&closing) && seen == READY;
 	pthread_mutex_lock(&lock);
 	int expected = UNTOUCHED;
 	if (atomic_compare_exchange_strong(&state, &expected, STARTING)) {
