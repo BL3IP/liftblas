@@ -13,6 +13,9 @@ int delay_ms, rounds = 1, plugin_right;
 
 static void *load(void *name) { return dlopen(name, RTLD_NOW | RTLD_LOCAL); }
 
+/* one place that calls: LiftBLAS remembers the CPU library for each */
+__attribute__((noinline)) static bool run(const struct exact *e) { return exact_run(e, 0); }
+
 int main(int argc, char **argv)
 {
 	pthread_t t;
@@ -22,12 +25,15 @@ int main(int argc, char **argv)
 	const bool busy = argc > 3;
 	product = exact_new(300, 310, 320);
 	delay_ms = atoi(argv[2]), rounds = busy ? 5 : 1;
-	bool right = !busy || exact_run(&product, 0);
+	const struct exact empty = exact_new(8, 0, 8);
+	volatile bool found = run(&empty); /* no product, but now LiftBLAS knows the CPU library and needs the loader only for Vulkan */
+	(void)found;
+	bool right = !busy || run(&product);
 	pthread_create(&t, NULL, load, argv[1]);
 	while (!atomic_load(&inside))
 		usleep(100);
 	do
-		right = exact_run(&product, 0) && right;
+		right = run(&product) && right;
 	while (busy && atomic_load(&inside) != 2);
 	pthread_join(t, &library);
 	if (!library)

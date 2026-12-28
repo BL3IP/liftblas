@@ -17,7 +17,7 @@ static float *turned(const float *x, int rows, int columns)
 	return y;
 }
 
-static struct exact exact_new(int m, int n, int k)
+__attribute__((unused)) static struct exact exact_new(int m, int n, int k)
 {
 	struct exact e = {m, n, k, malloc(4ul * m * k), malloc(4ul * k * n), malloc(4ul * m * n), malloc(4ul * m * n), NULL, NULL};
 	unsigned seed = (unsigned)(m + n + k);
