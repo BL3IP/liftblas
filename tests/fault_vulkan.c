@@ -26,6 +26,8 @@ EXPORT void fault_arm(const char *function, int n, int r)
 }
 EXPORT int fault_calls(void) { return atomic_load(&calls); }
 EXPORT size_t fault_peak(void) { return atomic_load(&peak); }
+static atomic_int abandoned, freed_late;
+EXPORT int fault_freed_late(void) { return atomic_load(&freed_late); } /* frees after a wait that failed: the job may still run */
 
 static int due(const char *function) { return !strcmp(function, target) && (atomic_fetch_add(&calls, 1) + 1 == countdown || !countdown); } /* 0: always */
 
@@ -77,6 +79,8 @@ static VkResult VKAPI_CALL wrap_vkAllocateMemory(VkDevice device, const VkMemory
 
 static void VKAPI_CALL wrap_vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *a)
 {
+	if (memory && atomic_load(&abandoned))
+		atomic_fetch_add(&freed_late, 1);
 	for (int i = 0; i < 64; i++)
 		if (memory && owned[i].memory == memory)
 			owned[i].memory = VK_NULL_HANDLE, atomic_fetch_sub(&in_use, owned[i].size);
@@ -95,6 +99,8 @@ static VkResult VKAPI_CALL wrap_vkMapMemory(VkDevice device, VkDeviceMemory memo
 static VkResult VKAPI_CALL wrap_vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all, uint64_t timeout)
 {
 	const VkResult r = due("vkWaitForFences") ? result : real_vkWaitForFences(device, count, fences, all, timeout);
+	if (r != VK_SUCCESS)
+		atomic_store(&abandoned, 1);
 	for (int i = 0; r == VK_SUCCESS && getenv("FAULT_WRONG") && i < 64; i++)
 		if (owned[i].memory && owned[i].mapped)
 			owned[i].mapped[0] += 100;

@@ -30,6 +30,9 @@ static int child(const struct exact *list, int count, const char *function, int 
 	for (int i = 0; i < count; i++)
 		if (!exact_run(&list[i], ways[i]))
 			return WRONG;
+	int (*freed_late)(void) = (int (*)(void))dlsym(loader, "fault_freed_late");
+	if (freed_late())
+		return puts("memory freed although a job may still use it"), fflush(stdout), WRONG;
 	return calls() < n ? NOT_REACHED : RIGHT;
 }
 
@@ -42,7 +45,9 @@ static int limited(const struct exact *list, int count)
 	void (*arm)(const char *, int, int) = (void (*)(const char *, int, int))dlsym(loader, "fault_arm");
 	int (*calls)(void) = (int (*)(void))dlsym(loader, "fault_calls");
 	size_t (*peak)(void) = (size_t (*)(void))dlsym(loader, "fault_peak");
-	int bad = 0;
+	/* The first leaves a large A behind, the second needs a large B: together they are more than the limit. */
+	const struct exact tall = exact_new(512, 64, 128), flat = exact_new(32, 2000, 100);
+	int bad = !exact_run(&tall, 0) + !exact_run(&flat, 0);
 	arm("vkGetMemoryHostPointerPropertiesEXT", 0, -1000072003);
 	for (int i = 0; i < count; i++)
 		bad += !exact_run(&list[i], false);
@@ -53,6 +58,26 @@ static int limited(const struct exact *list, int count)
 	return bad || before == 0 || calls() != before || peak() > (1024 + 64) * 1024; /* 64: the driver's rounding */
 }
 
+/* Once exit() has begun, nothing may go to the GPU any more: the driver takes itself down. */
+static struct exact last;
+static void after_exit(void)
+{
+	void *loader = dlopen(LOADER, RTLD_NOW);
+	int (*calls)(void) = (int (*)(void))dlsym(loader, "fault_calls");
+	const int before = calls();
+	if (!exact_run(&last, 0) || before == 0 || calls() != before)
+		_exit(1);
+}
+
+static int submits_after_exit(void)
+{
+	void *loader = dlopen(LOADER, RTLD_NOW);
+	((void (*)(const char *, int, int))dlsym(loader, "fault_arm"))("vkQueueSubmit", 1 << 30, 0);
+	last = exact_new(100, 90, 80);
+	atexit(after_exit); /* older than Vulkan, so it runs after the handler of the library */
+	return !exact_run(&last, 0);
+}
+
 int main(void)
 {
 	if (!software_only())
@@ -60,12 +85,17 @@ int main(void)
 	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
 	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
 	const struct exact wide = exact_new(420, 1100, 100), list[PRODUCTS] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide, wide, wide, wide};
-	int points = 0, bad = 0, limit = 1;
+	int points = 0, bad = 0, limit = 1, late = 1;
 	fflush(stdout);
 	const pid_t first = fork();
 	if (first == 0)
 		_exit(limited(list, PRODUCTS));
 	waitpid(first, &limit, 0);
+	const pid_t second = fork();
+	if (second == 0)
+		exit(submits_after_exit());
+	waitpid(second, &late, 0);
+	printf("a product after the start of exit(): %s\n", late ? "WRONG, or it went to the GPU" : "right, on the CPU");
 	for (size_t f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
 		int n = 1, status = 0;
 		for (;; n++) {
@@ -87,5 +117,5 @@ int main(void)
 		printf("%-40s %6d  failed at each of %d calls\n", faults[f].function, faults[f].result, n - 1);
 	}
 	printf("%d faults, %d with a wrong result\n", points, bad);
-	return bad != 0 || limit != 0;
+	return bad != 0 || limit != 0 || late != 0;
 }
