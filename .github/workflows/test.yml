@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc make glslang-tools libvulkan-dev libopenblas-dev mesa-vulkan-drivers locales
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc libc6-dev make glslang-tools libvulkan-dev libopenblas-dev mesa-vulkan-drivers locales
       - run: sudo locale-gen de_DE.UTF-8 # for the test with a decimal comma
       - run: make -j4 all tests
       - name: CPU only, without a Vulkan driver
