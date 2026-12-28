@@ -39,20 +39,23 @@ static int threads(void)
 	return bad != 0;
 }
 
-static int in_child(void)
+/* After the use of the GPU a child has to end with _exit(): in exit() the driver of Mesa waits for threads that it does not have. */
+static int in_child(bool gpu_used)
 {
 	int status;
 	fflush(NULL);
 	const pid_t pid = fork();
-	if (pid == 0)
-		exit(!exact_run(&small, false) || !exact_run(&large, true));
+	if (pid == 0) {
+		const int bad = !exact_run(&small, false) || !exact_run(&large, true);
+		gpu_used ? _exit(bad) : exit(bad);
+	}
 	if (waitpid(pid, &status, 0) != pid || status)
 		return printf("  child: %s %d\n", WIFSIGNALED(status) ? "signal" : "exit code", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
 	return 0;
 }
 
-static int fork_before(void) { return in_child() || !exact_run(&large, false); }
-static int fork_after(void) { return !exact_run(&large, false) || in_child() || !exact_run(&large, false); }
+static int fork_before(void) { return in_child(false) || !exact_run(&large, false); }
+static int fork_after(void) { return !exact_run(&large, false) || in_child(true) || !exact_run(&large, false); }
 
 static int fork_during(void)
 {
@@ -61,7 +64,7 @@ static int fork_during(void)
 	int bad = 0;
 	pthread_create(&t, NULL, work_until_stopped, &right);
 	for (int i = 0; i < 30; i++) /* the first ones fall into the start of Vulkan */
-		usleep(i * 1000), bad += in_child();
+		usleep(i * 1000), bad += in_child(true);
 	stop = true;
 	pthread_join(t, NULL);
 	return bad || !right;

@@ -67,8 +67,8 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names
 @DIFFERENCES@
 - **Overlap.** BLAS forbids that C overlaps A or B. A program that does it anyway gets a wrong result from every library, and possibly a different wrong one from this library, above all when the CPU takes over in the middle.
 - **Threads.** Products of several threads run on the GPU one after the other. A thread waits for its turn, even if the CPU would have been faster than waiting.
-- **Names.** The library exports eight names of BLAS functions, and `pthread_join`: in a child of `fork()` the Vulkan driver would wait for threads that only the parent has. All other calls of it are passed on. A program that looks for one of the eight with `dlsym(RTLD_DEFAULT, ...)` finds it, even if no BLAS has it. Calling it then ends the program with a message.
-- **fork().** A child of a process that has already used the GPU stays on the CPU. A child that is made before that can use the GPU.
+- **Names.** The library exports eight names of BLAS functions. A program that looks for one of them with `dlsym(RTLD_DEFAULT, ...)` finds it, even if no BLAS has it. Calling it then ends the program with a message.
+- **fork().** A child of a process that has already used the GPU stays on the CPU. **It must end with `_exit()` or `exec()`**, as the children of Python's `multiprocessing` do. A normal `exit()` can hang in the Vulkan driver, which waits for threads that only the parent has. `LIFTBLAS=off`, or a fork before the first large product, avoids this. A child that is made before that can use the GPU.
 
 ## Tests
 

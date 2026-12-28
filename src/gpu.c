@@ -2,8 +2,6 @@
  * the caller's C is as it was, and buffers that a lost or late job may still use are simply never freed. */
 #define _GNU_SOURCE
 #include "device.h"
-#include <dlfcn.h>
-#include <link.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -44,46 +42,15 @@ static size_t least(size_t a, size_t b) { return a < b ? a : b; }
 
 /* ---- fork and exit ---- */
 
-typedef int join_function(pthread_t, void **);
-static _Atomic(join_function *) real_join;
-static bool orphan; /* a child that has inherited a driver, but not the driver's threads */
-
 /* Vulkan does not survive fork(). A child that inherits a started GPU uses the CPU. One that does not may start its own. */
 static void after_fork(void)
 {
 	pthread_mutex_init(&lock, NULL);
-	if (atomic_load(&state) == UNTOUCHED)
-		return;
-	atomic_store(&state, DEAD);
-	orphan = true;
+	if (atomic_load(&state) != UNTOUCHED)
+		atomic_store(&state, DEAD);
 }
 
-static join_function *find_join(void)
-{
-	join_function *f = atomic_load(&real_join);
-	if (!f)
-		atomic_store(&real_join, f = (join_function *)dlsym(RTLD_NEXT, "pthread_join"));
-	return f;
-}
-
-__attribute__((constructor)) static void watch_fork(void)
-{
-	find_join();
-	pthread_atfork(NULL, NULL, after_fork);
-}
-
-/* At exit() the drivers of Mesa wait for the end of their threads. In a child of fork() these do not exist, and the child would
- * hang there, only because LiftBLAS has started Vulkan. So in such a child, and only for a Vulkan driver, there is no waiting. */
-__attribute__((visibility("default"))) int pthread_join(pthread_t thread, void **value)
-{
-	struct dl_find_object caller;
-	if (orphan && _dl_find_object(__builtin_return_address(0), &caller) == 0) {
-		const char *path = caller.dlfo_link_map->l_name, *slash = strrchr(path, '/');
-		if (!strncmp(slash ? slash + 1 : path, "libvulkan", 9))
-			return 0;
-	}
-	return find_join()(thread, value);
-}
+__attribute__((constructor)) static void watch_fork(void) { pthread_atfork(NULL, NULL, after_fork); }
 
 /* Runs before the driver's own clean-up. Later calls, from destructors for example, use the CPU. Another thread may be in a
  * product: it stops after the jobs that it has submitted. The lock is given back, because threads that wait for it must go on.
