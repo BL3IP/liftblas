@@ -64,7 +64,11 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names
 
 ## What is different from a CPU BLAS
 
-@DIFFERENCES@
+- **Rounding.** The last digits differ, as they do between two CPU libraries. The tests allow an error of (k + 4) times the FP32 precision, relative to the sum of |a b|. @ERRORS@
+- **Repeatability.** The same product with the same memory limit gives the same bits on the same GPU. But the first large products of a program run on the CPU and later ones on the GPU, so two equal products in one program can differ in the last digits.
+- **Subnormal numbers.** @SUBNORMAL@
+- **NaN, Inf, overflow.** The tests find them in the same places as with OpenBLAS. alpha is applied to the finished sum, so a sum that overflows stays Inf even if alpha is small. OpenBLAS did the same in the test.
+- **Power.** Not measured.
 - **Overlap.** BLAS forbids that C overlaps A or B. A program that does it anyway gets a wrong result from every library, and possibly a different wrong one from this library, above all when the CPU takes over in the middle.
 - **Threads.** Products of several threads run on the GPU one after the other. A thread waits for its turn, even if the CPU would have been faster than waiting.
 - **Names.** The library exports eight names of BLAS functions. A program that looks for one of them with `dlsym(RTLD_DEFAULT, ...)` finds it, even if no BLAS has it. Calling it then ends the program with a message.
@@ -81,7 +85,15 @@ Two things have no test: the message when a BLAS function is called that no load
 
 Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2, but not for FP32. So the CI uses a test build that replaces the matrix instruction by ordinary shader code. The instruction itself is tested only on real hardware.
 
-@NOTTESTED@
+## Not tested
+
+- Any GPU with matrix units other than the M5 Max. The CI has none.
+- Injected faults, a lost device, a timeout, and forks and exits during a job on a real GPU: only on a software driver, see above.
+- A GPU that computes wrong only now and then. The self test at the start finds a broken driver, not a rare error later.
+- Two programs that use the GPU for large products at the same time, and long runs of hours.
+- Sleep and wake-up of the computer during a product.
+- Programs with 64-bit integers and sizes beyond 2^31, NVIDIA and AMD drivers, x86 with a real GPU, big-endian computers (it does not compile there).
+- PyTorch and other large programs. NumPy is tested.
 
 ## Licence
 
