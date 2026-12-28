@@ -1,11 +1,14 @@
-# numpy_time.py: one program as it is, with all that belongs to it: python3 tools/numpy_time.py, then the same behind liftblas
+# numpy_time.py [SIZE PRODUCTS]: one program as it is, with all that belongs to it: python3 tools/numpy_time.py, then the same behind liftblas
 import os
+import sys
 import time
 import numpy as np
 
-print("# numpy", np.__version__, "LIFTBLAS =", os.environ.get("LIFTBLAS", "not set"))
+work = ((int(sys.argv[1]), int(sys.argv[2])),) if len(sys.argv) == 3 else ((1024, 200), (2048, 60), (4096, 20), (8192, 6))
+preloaded = "libliftblas" in os.environ.get("LD_PRELOAD", "")
+print("# numpy", np.__version__, "with" if preloaded else "without", "LiftBLAS, LIFTBLAS =", os.environ.get("LIFTBLAS", "not set"))
 rng = np.random.default_rng(1)
-for n, products in ((1024, 200), (2048, 60), (4096, 20), (8192, 6)):
+for n, products in work:
     a, b = rng.random((n, n), np.float32), rng.random((n, n), np.float32)
     begin = time.perf_counter()
     for _ in range(products):

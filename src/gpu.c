@@ -101,11 +101,22 @@ static bool wait_for(struct slot *s)
 	return true;
 }
 
+static struct slot *oldest_slot(void)
+{
+	struct slot *oldest = &device.slots[0];
+	for (int i = 1; i < SLOTS; i++)
+		if (device.slots[i].submitted < oldest->submitted)
+			oldest = &device.slots[i];
+	return oldest;
+}
+
+/* In the order of submission. Otherwise a wait takes the time of older jobs for its own, and the next jobs get the wrong length. */
 static bool wait_for_all(void)
 {
 	bool good = true;
+	const long oldest = oldest_slot() - device.slots;
 	for (int i = 0; i < SLOTS; i++)
-		good = good && wait_for(&device.slots[i]);
+		good = good && wait_for(&device.slots[(oldest + i) % SLOTS]);
 	return good;
 }
 
@@ -115,17 +126,13 @@ static VkCommandBuffer commands(void)
 		return NULL;
 	if (open_slot >= 0)
 		return device.slots[open_slot].commands;
-	int oldest = 0;
-	for (int i = 1; i < SLOTS; i++)
-		if (device.slots[i].submitted < device.slots[oldest].submitted)
-			oldest = i;
-	struct slot *s = &device.slots[oldest];
+	struct slot *s = oldest_slot();
 	const VkCommandBufferBeginInfo begin = {
 		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
 	if (!wait_for(s) || vkResetFences(device.handle, 1, &s->fence) != VK_SUCCESS || vkBeginCommandBuffer(s->commands, &begin) != VK_SUCCESS)
 		return NULL;
 	s->flops = 0;
-	open_slot = oldest;
+	open_slot = (int)(s - device.slots);
 	return s->commands;
 }
 
