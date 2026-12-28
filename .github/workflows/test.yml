@@ -28,7 +28,7 @@ jobs:
       - run: make -j4 all tests
       - run: NEED_GPU=1 tests/run.sh build/plain/libliftblas.so
       - name: NumPy, which loads its BLAS privately
-        run: tests/numpy.sh build/plain/libliftblas.so
+        run: FORK=1 tests/numpy.sh build/plain/libliftblas.so
       - name: package
         run: |
           mkdir -p ~/rpmbuild/SOURCES
