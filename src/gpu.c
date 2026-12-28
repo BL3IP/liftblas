@@ -15,6 +15,10 @@ static const double SUBMISSION_SECONDS = 0.010; /* other programs, the desktop a
 static const double FIRST_RATE = 5e10;         /* flop/s, a low guess for the first submission of a process */
 static const double PACK_FLOPS = 100;          /* packing one number takes about as long as this many operations */
 
+/* Behind each working buffer. Lavapipe does the loads of a loop once more when the loop has already ended, so it reads one step
+ * beyond the panel, and other compilers may do the same. A step is at most 32 x 32 numbers. */
+static const size_t RESERVE = 4096;
+
 enum state { UNTOUCHED, STARTING, READY, DEAD };
 static _Atomic int state = UNTOUCHED;
 static atomic_bool closing; /* the process ends: no new work, but what is running is still waited for */
@@ -173,14 +177,15 @@ static bool barrier_between_shaders(void)
 
 struct plan { size_t rows, columns, depth; }; /* of one block, rounded up to whole tiles */
 
-static size_t bytes_a(struct plan p) { return p.rows * p.depth * 4; }
-static size_t bytes_b(struct plan p) { return p.columns * p.depth * 4; }
-static size_t bytes_t(struct plan p) { return p.rows * p.columns * 4; }
+static size_t bytes_a(struct plan p) { return p.rows * p.depth * 4 + RESERVE; }
+static size_t bytes_b(struct plan p) { return p.columns * p.depth * 4 + RESERVE; }
+static size_t bytes_t(struct plan p) { return p.rows * p.columns * 4 + RESERVE; }
 
 /* Fits a block into the memory limit. columns is 0 if there is no useful way. */
 static struct plan make_plan(const struct product *q)
 {
-	const size_t limit = config()->max_memory - copied, step = device.k > 16 ? device.k : 16;
+	const size_t taken = copied + 3 * RESERVE, limit = config()->max_memory > taken ? config()->max_memory - taken : 0;
+	const size_t step = device.k > 16 ? device.k : 16;
 	struct plan p = {.rows = round_up(q->a.rows, device.height)};
 	const size_t blocks = (q->depth + DEPTH - 1) / DEPTH;
 	const size_t affordable = limit / 4 / (p.rows * 4) / step * step;
@@ -188,7 +193,7 @@ static struct plan make_plan(const struct product *q)
 	if (p.depth < least(LEAST_DEPTH, round_up(q->depth, step)) || p.rows / device.height > device.most_groups)
 		return p;
 	const size_t whole = round_up(q->b.rows, device.width);
-	const size_t most = least((limit - bytes_a(p)) / ((p.rows + p.depth) * 4), (size_t)device.most_groups * device.width);
+	const size_t most = least((limit - p.rows * p.depth * 4) / ((p.rows + p.depth) * 4), (size_t)device.most_groups * device.width);
 	p.columns = least(whole, most / device.width * device.width);
 	if (p.columns < whole && p.columns < LEAST_COLUMNS)
 		p.columns = 0;

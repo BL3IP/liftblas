@@ -132,6 +132,21 @@ static int exits(int first, int step, int count)
 static int pool_at_exit(void) { return exits(400000, 1370, 60); }
 static int exit_while_starting(void) { return exits(0, 4000, 25); }
 
+/* Working buffers that end with a page, once per process: does a shader read beyond the end? If the next page is free, it crashes. */
+static int whole_pages(void)
+{
+	for (int i = 0; i < 200; i++) {
+		int status;
+		fflush(NULL);
+		const pid_t pid = fork();
+		if (pid == 0)
+			_exit(!exact_run(&large, false));
+		if (waitpid(pid, &status, 0) != pid || status)
+			return printf("  process %d: %s\n", i, WIFSIGNALED(status) ? "crashed" : "wrong"), 1;
+	}
+	return 0;
+}
+
 static void *work_until_cancelled(void *unused)
 {
 	(void)unused;
@@ -172,7 +187,7 @@ int main(int argc, char **argv)
 		{"fork before the first use", fork_before, false}, {"fork after the first use", fork_after, true},
 		{"fork during products", fork_during, true}, {"call from atexit", at_exit, false}, {"call from a destructor", destructor, false},
 		{"pool that ends at exit", pool_at_exit, true},
-		{"exit while Vulkan starts", exit_while_starting, true}, {"cancelled thread", cancelled, true}};
+		{"exit while Vulkan starts", exit_while_starting, true}, {"cancelled thread", cancelled, true}, {"buffers of whole pages", whole_pages, true}};
 	int bad = 0, status;
 	small = exact_new(90, 80, 70), large = exact_new(300, 310, 320);
 	const size_t count = sizeof(cases) / sizeof(cases[0]);
