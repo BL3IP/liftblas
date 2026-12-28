@@ -45,7 +45,6 @@ static int due(const char *function) { return !strcmp(function, target) && (atom
 	X(vkResetFences, (VkDevice a, uint32_t b, const VkFence *c), (a, b, c)) \
 	X(vkBeginCommandBuffer, (VkCommandBuffer a, const VkCommandBufferBeginInfo *b), (a, b)) \
 	X(vkEndCommandBuffer, (VkCommandBuffer a), (a)) \
-	X(vkQueueSubmit, (VkQueue a, uint32_t b, const VkSubmitInfo *c, VkFence d), (a, b, c, d)) \
 	X(vkCreateBuffer, (VkDevice a, const VkBufferCreateInfo *b, const VkAllocationCallbacks *c, VkBuffer *d), (a, b, c, d)) \
 	X(vkBindBufferMemory, (VkDevice a, VkBuffer b, VkDeviceMemory c, VkDeviceSize d), (a, b, c, d))
 #define WRAP(name, parameters, arguments) \
@@ -57,6 +56,7 @@ static PFN_vkAllocateMemory real_vkAllocateMemory;
 static PFN_vkFreeMemory real_vkFreeMemory;
 static PFN_vkGetPhysicalDeviceProperties2 real_vkGetPhysicalDeviceProperties2;
 static PFN_vkWaitForFences real_vkWaitForFences;
+static PFN_vkQueueSubmit real_vkQueueSubmit;
 static PFN_vkMapMemory real_vkMapMemory;
 static PFN_vkGetMemoryHostPointerPropertiesEXT real_vkGetMemoryHostPointerPropertiesEXT;
 static struct { VkDeviceMemory memory; size_t size; float *mapped; } owned[64]; /* the library calls all of this with its lock held */
@@ -96,11 +96,38 @@ static VkResult VKAPI_CALL wrap_vkMapMemory(VkDevice device, VkDeviceMemory memo
 	return r;
 }
 
+/* The jobs that nobody has waited for, oldest first. A wait for a younger one takes the time of the older ones for its own. */
+static VkFence running[16];
+static int jobs, most_jobs, out_of_order;
+EXPORT int fault_most_jobs(void) { return most_jobs; }
+EXPORT int fault_out_of_order(void) { return out_of_order; }
+
+static VkResult VKAPI_CALL wrap_vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence)
+{
+	const VkResult r = due("vkQueueSubmit") ? result : real_vkQueueSubmit(queue, count, info, fence);
+	if (r == VK_SUCCESS && jobs < 16)
+		running[jobs++] = fence;
+	most_jobs = jobs > most_jobs ? jobs : most_jobs;
+	return r;
+}
+
+static void waited_for(VkFence fence)
+{
+	int i = 0;
+	while (i < jobs && running[i] != fence)
+		i++;
+	if (i == jobs)
+		return;
+	out_of_order += i > 0;
+	memmove(&running[i], &running[i + 1], (size_t)(--jobs - i) * sizeof(running[0]));
+}
+
 static VkResult VKAPI_CALL wrap_vkWaitForFences(VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all, uint64_t timeout)
 {
 	const VkResult r = due("vkWaitForFences") ? result : real_vkWaitForFences(device, count, fences, all, timeout);
 	if (r != VK_SUCCESS)
 		atomic_store(&abandoned, 1);
+	waited_for(fences[0]);
 	for (int i = 0; r == VK_SUCCESS && getenv("FAULT_WRONG") && i < 64; i++)
 		if (owned[i].memory && owned[i].mapped)
 			owned[i].mapped[0] += 100;
@@ -132,6 +159,7 @@ static PFN_vkVoidFunction wrapped(const char *name, PFN_vkVoidFunction real)
 	PICK(vkFreeMemory, , )
 	PICK(vkMapMemory, , )
 	PICK(vkWaitForFences, , )
+	PICK(vkQueueSubmit, , )
 	PICK(vkGetMemoryHostPointerPropertiesEXT, , )
 	PICK(vkGetPhysicalDeviceProperties2, , )
 	return real;

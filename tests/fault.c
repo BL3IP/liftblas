@@ -78,6 +78,20 @@ static int submits_after_exit(void)
 	return !exact_run(&last, 0);
 }
 
+/* Long products, so that several jobs wait at the same time. The length of the next job depends on how long they took. */
+static int waits_out_of_order(void)
+{
+	const struct exact deep = exact_new(200, 200, 6000);
+	void *loader = dlopen(LOADER, RTLD_NOW);
+	int (*most)(void) = (int (*)(void))dlsym(loader, "fault_most_jobs"), (*wrong)(void) = (int (*)(void))dlsym(loader, "fault_out_of_order");
+	int bad = 0;
+	for (int i = 0; i < 5; i++)
+		bad += !exact_run(&deep, 0);
+	printf("up to %d jobs at the same time, %d waits out of order\n", most(), wrong());
+	fflush(stdout);
+	return bad || most() < 2 || wrong();
+}
+
 int main(void)
 {
 	if (!software_only())
@@ -85,7 +99,7 @@ int main(void)
 	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
 	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
 	const struct exact wide = exact_new(420, 1100, 100), list[PRODUCTS] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide, wide, wide, wide};
-	int points = 0, bad = 0, limit = 1, late = 1;
+	int points = 0, bad = 0, limit = 1, late = 1, order = 1;
 	fflush(stdout);
 	const pid_t first = fork();
 	if (first == 0)
@@ -96,6 +110,11 @@ int main(void)
 		exit(submits_after_exit());
 	waitpid(second, &late, 0);
 	printf("a product after the start of exit(): %s\n", late ? "WRONG, or it went to the GPU" : "right, on the CPU");
+	fflush(stdout);
+	const pid_t third = fork();
+	if (third == 0)
+		_exit(waits_out_of_order());
+	waitpid(third, &order, 0);
 	for (size_t f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
 		int n = 1, status = 0;
 		for (;; n++) {
@@ -117,5 +136,5 @@ int main(void)
 		printf("%-40s %6d  failed at each of %d calls\n", faults[f].function, faults[f].result, n - 1);
 	}
 	printf("%d faults, %d with a wrong result\n", points, bad);
-	return bad != 0 || limit != 0 || late != 0;
+	return bad != 0 || limit != 0 || late != 0 || order != 0;
 }
