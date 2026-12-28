@@ -49,7 +49,7 @@ faulty() { with LIFTBLAS_MAX_MEMORY=1 LD_LIBRARY_PATH="$PWD/build/fault_loader${
 real=${REAL_VULKAN:-$(ldconfig -p | sed -n 's/.*libvulkan.so.1 .*=> //p' | head -1)}
 
 # LIFTBLAS=auto with a profile that calls the CPU very slow. Auto never takes a software driver, so the loader for tests hides that.
-profile() { printf 'device = %s\ncpu_rate = 1e7\ngpu_rate = 1e15\ncall_cost = 0\nin_cost = 0\nout_cost = 0\nstart_cost = 0\nmargin = 1\n' "$1" > "$out/profile"; }
+profile() { printf 'device = %s\ncpu_rate = 1.5e7\ngpu_rate = 1e15\ncall_cost = 0\nin_cost = 0\nout_cost = 0\nstart_cost = 0\nmargin = 1\n' "$1" > "$out/profile"; }
 # auto GPU|CPU NAME [VARIABLE=...]: everything must be right, and the products must be done there
 auto() {
 	place=$1 name=$2; shift 2
@@ -63,6 +63,12 @@ profile "$device"
 auto GPU "LIFTBLAS=auto with a profile"
 auto CPU "LIFTBLAS=off with the same profile" LIFTBLAS=off
 ! grep -q "started in" "$out/auto"; result $? "LIFTBLAS=off does not start Vulkan"
+if locale -a 2>/dev/null | grep -qi '^de_DE.utf'; then
+	auto GPU "the same in a program with a decimal comma" LC_ALL=de_DE.UTF-8
+	grep -q "^decimal sign: ,$" "$out/auto"; result $? "it had one"
+else
+	echo "SKIPPED a program with a decimal comma: the locale de_DE.UTF-8 is not installed"
+fi
 profile "Another GPU"
 auto CPU "LIFTBLAS=auto with the profile of another GPU"
 
@@ -71,6 +77,10 @@ faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 FAULT_WRONG=1 build/compare 7 > "$out/w
 grep -q "wrong result in the self test" "$out/wrong" && [ "$(gpu_products "$out/wrong")" = "0 0" ]; result $? "it is refused at the start"
 faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 LIFTBLAS_MAX_MEMORY=1024 FAULT_NO_IMPORT=1 build/compare 8 > "$out/copy" 2>&1; result $? "a GPU that cannot see the memory of the program: A and B are copied"
 set -- $(gpu_products "$out/copy"); [ "${1:-0}" -gt 0 ] && [ "${2:-1}" -eq 0 ]; result $? "${1:-0} products with copies on the GPU"
+for delay in 3 8 15; do
+	check "a constructor makes a product while Vulkan starts, after $delay ms" with LIFTBLAS=force timeout 30 build/load build/plugin.so $delay
+done
+check "a constructor makes products while the driver loads something" faulty FAULT_LOADS=1 LIFTBLAS=force LIFTBLAS_MAX_MEMORY=1024 LIFTBLAS_TIMEOUT=1000 timeout 60 build/load build/plugin.so 0 busy
 faulty LIFTBLAS=force LIFTBLAS_VERBOSE=2 build/fault > "$out/fault" 2> "$out/blocks"; result $? "one Vulkan call fails, each once"
 cat "$out/fault"
 # The product with 1100 columns: how many were finished when the CPU took over, and how often. Each number of blocks must appear.

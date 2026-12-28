@@ -1,6 +1,7 @@
 /* compare [SEED]: sgemm_ and cblas_sgemm against the same product in double precision, over all options and random shapes.
  * It calls the plain symbols, so it tests whatever library is in front. The bound is the usual one for k additions in FP32. */
 #include <float.h>
+#include <locale.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -188,6 +189,8 @@ int main(int argc, char **argv)
 {
 	if (argc > 1)
 		state ^= strtoull(argv[1], NULL, 10) * 0x9E3779B97F4A7C15u;
+	if (setlocale(LC_NUMERIC, "")) /* like a program with a user interface: numbers may now have a decimal comma */
+		printf("decimal sign: %s\n", localeconv()->decimal_point);
 	every_option();
 	for (int i = 0; i < 300; i++)
 		one(random_call("random", 150), NORMAL);

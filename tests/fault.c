@@ -2,6 +2,7 @@
  * and checks that all products are still exactly right. Needs fault_vulkan.c as the Vulkan loader and LIFTBLAS=force. */
 #include "exact.h"
 #include "software.h"
+#include <pthread.h>
 
 static const char LOADER[] = "libvulkan.so.1";
 enum { TIMEOUT = 2, NO_HOST_MEMORY = -1, NO_DEVICE_MEMORY = -2, LOST = -4 };
