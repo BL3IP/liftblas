@@ -11,7 +11,7 @@
 #include <time.h>
 
 typedef void c_sgemm(int, int, int, int, int, int, float, const float *, int, const float *, int, float, float *, int);
-enum { COLUMN_MAJOR = 102, PLAIN = 111, RUNS = 9, COSTS = 4, MOST_SHAPES = 32 };
+enum { COLUMN_MAJOR = 102, PLAIN = 111, RUNS = 9, COSTS = 4, MOST_SHAPES = 32, MOST_SECONDS = 300 };
 static const double RULE = 1.1; /* the GPU gets nothing that it does not do faster by this factor */
 
 struct shape { int m, n, k; double cpu, gpu; /* s, median */ };
@@ -169,9 +169,12 @@ int main(int argc, char **argv)
 	for (int i = 0; i < MOST_SHAPES && shapes[i].m; i++)
 		if (shapes[i].m <= largest && shapes[i].n <= largest && shapes[i].k <= largest)
 			shapes[count++] = shapes[i];
-	for (int i = 0; i < count; i++)
+	for (int i = 0; i < count; i++) {
+		if (now() - begin > MOST_SECONDS)
+			return fputs("too slow, stopped after 300 s. Try -m with a smaller side.\n", stderr), 1;
 		if (!measure(&shapes[i], cpu))
 			return fputs("a product failed on the GPU. LIFTBLAS_VERBOSE=1 tells why.\n", stderr), 1;
+	}
 	if (!only_print) {
 		p.start_cost = start;
 		snprintf(p.device, sizeof(p.device), "%s", gpu_name());

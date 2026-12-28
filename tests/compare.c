@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -94,8 +95,20 @@ static float *matrix(size_t numbers, enum kind kind)
 	return x;
 }
 
+/* The time limit is looked at between two products. Do not stop this program from outside while a real GPU works for it: a killed
+ * program can stop the GPU for everybody. */
+static void check_time(void)
+{
+	static time_t begin;
+	const time_t now = time(NULL);
+	begin = begin ? begin : now;
+	if (now - begin > 300)
+		puts("stopped after 300 s"), exit(1);
+}
+
 static void one(struct call q, enum kind kind)
 {
+	check_time();
 	const int by_row = q.order == ROW, ta = q.ta != PLAIN, tb = q.tb != PLAIN, gap = between(0, 3) ? between(0, 9) : 0;
 	if (kind == SAME_INPUT)
 		q.k = q.m = q.n;

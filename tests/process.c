@@ -243,7 +243,8 @@ int main(int argc, char **argv)
 		fflush(NULL);
 		const pid_t pid = fork();
 		if (pid == 0) {
-			alarm(300);
+			if (cases[i].risky)
+				alarm(300); /* never on a real GPU: a killed program can stop it for everybody */
 			exit(cases[i].run());
 		}
 		if (waitpid(pid, &status, 0) != pid)
