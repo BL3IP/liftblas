@@ -11,11 +11,11 @@ GLSLANG ?= $(shell command -v glslangValidator || command -v glslang)
 
 FLAGS = -std=gnu17 -Wall -Wextra -Wshadow -fvisibility=hidden -fPIC -pthread -Isrc
 CORE = config threads profile gemm gpu device
-TESTS = compare process fault numbers errors worker
+TESTS = compare process fault numbers errors worker load
 PRIVATE = $(LIBDIR)/liftblas
 
 all: build/libliftblas.so build/liftblas-calibrate
-tests: build/plain/libliftblas.so $(TESTS:%=build/%) build/fault_loader/libvulkan.so.1 build/loading build/libwide.so build/libopenblas64_test.so
+tests: build/plain/libliftblas.so $(TESTS:%=build/%) build/fault_loader/libvulkan.so.1 build/loading build/plugin.so build/libwide.so build/libopenblas64_test.so
 
 build/%.h: shaders/%.comp
 	@mkdir -p $(@D)
@@ -39,6 +39,10 @@ build/liftblas-calibrate: tools/calibrate.c $(CORE:%=build/%.o)
 $(TESTS:%=build/%): build/%: tests/%.c tests/exact.h tests/software.h
 	@mkdir -p $(@D)
 	$(CC) -std=gnu17 -Wall -Wextra -pthread $(CFLAGS) $(LDFLAGS) -o $@ $< $(BLAS) -ldl -lm
+build/load: CFLAGS += -rdynamic
+build/plugin.so: tests/plugin.c tests/exact.h
+	@mkdir -p $(@D)
+	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $<
 # not linked with a BLAS: LiftBLAS brings sgemm_
 build/loading: tests/loading.c tests/exact.h tests/software.h
 	@mkdir -p $(@D)

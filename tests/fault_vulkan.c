@@ -1,5 +1,6 @@
 /* A Vulkan loader for tests: it passes everything on to the real one, but lets the n-th call of one function fail.
  * It also counts the memory that is not imported, and three variables change the device:
+ * FAULT_SLOW=n waits n ms in each submission, FAULT_LOADS=1 uses the dynamic loader there, as a driver may that loads a part of itself late.
  * FAULT_DISCRETE=1 calls it a graphics card, FAULT_WRONG=1 makes one number of each result wrong, FAULT_NO_IMPORT=1 refuses all imports.
  * It is built as libvulkan.so.1 and found through LD_LIBRARY_PATH, so the library under test needs no code for this. */
 #include <dlfcn.h>
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
 #define EXPORT __attribute__((visibility("default")))
@@ -98,12 +100,20 @@ static VkResult VKAPI_CALL wrap_vkMapMemory(VkDevice device, VkDeviceMemory memo
 
 /* The jobs that nobody has waited for, oldest first. A wait for a younger one takes the time of the older ones for its own. */
 static VkFence running[16];
-static int jobs, most_jobs, out_of_order;
+static atomic_int jobs;
+static int most_jobs, out_of_order;
+EXPORT int fault_running(void) { return jobs; }
 EXPORT int fault_most_jobs(void) { return most_jobs; }
 EXPORT int fault_out_of_order(void) { return out_of_order; }
 
 static VkResult VKAPI_CALL wrap_vkQueueSubmit(VkQueue queue, uint32_t count, const VkSubmitInfo *info, VkFence fence)
 {
+	const char *slow = getenv("FAULT_SLOW");
+	if (slow)
+		usleep((useconds_t)atoi(slow) * 1000);
+	void *late = getenv("FAULT_LOADS") ? dlopen("libm.so.6", RTLD_NOW) : NULL;
+	if (late)
+		dlclose(late);
 	const VkResult r = due("vkQueueSubmit") ? result : real_vkQueueSubmit(queue, count, info, fence);
 	if (r == VK_SUCCESS && jobs < 16)
 		running[jobs++] = fence;

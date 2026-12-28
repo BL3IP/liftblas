@@ -78,6 +78,42 @@ static int submits_after_exit(void)
 	return !exact_run(&last, 0);
 }
 
+/* exit() while another thread is in a long product: it must wait until no job runs, and no new one may begin. The CPU then does
+ * the product. The first handler is older than Vulkan, so it runs after the one of the library. The second one runs before that. */
+static struct exact long_one;
+static pthread_t worker;
+static int (*submissions)(void), (*running)(void), submitted;
+static void *long_product(void *unused) { return exact_run(&long_one, 0) ? &long_one : unused; }
+static void exit_begins(void) { submitted = submissions(); }
+static void exit_goes_on(void)
+{
+	void *right = NULL;
+	const int left = running(), more = submissions() - submitted;
+	pthread_join(worker, &right);
+	const int later = submissions() - submitted - more;
+	printf("exit() during a product: %d jobs still running, %d submitted after it began, %d after the wait, result %s\n", left, more, later, right ? "right" : "WRONG");
+	fflush(stdout);
+	_exit(left != 0 || more > 2 || later != 0 || !right); /* two may be under way when exit() begins */
+}
+
+static int exit_during_a_product(void)
+{
+	void *loader = dlopen(LOADER, RTLD_NOW);
+	submissions = (int (*)(void))dlsym(loader, "fault_calls"), running = (int (*)(void))dlsym(loader, "fault_running");
+	((void (*)(const char *, int, int))dlsym(loader, "fault_arm"))("vkQueueSubmit", 1 << 30, 0);
+	long_one = exact_new(200, 200, 6000), last = exact_new(100, 90, 80);
+	atexit(exit_goes_on);
+	if (!exact_run(&last, 0))
+		_exit(1);
+	atexit(exit_begins);
+	setenv("FAULT_SLOW", "30", 1);
+	const int before = submissions();
+	pthread_create(&worker, NULL, long_product, NULL);
+	while (submissions() < before + 3)
+		usleep(1000);
+	return 0;
+}
+
 /* Long products, so that several jobs wait at the same time. The length of the next job depends on how long they took. */
 static int waits_out_of_order(void)
 {
@@ -99,7 +135,7 @@ int main(void)
 	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
 	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
 	const struct exact wide = exact_new(420, 1100, 100), list[PRODUCTS] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide, wide, wide, wide};
-	int points = 0, bad = 0, limit = 1, late = 1, order = 1;
+	int points = 0, bad = 0, limit = 1, late = 1, order = 1, ending = 1;
 	fflush(stdout);
 	const pid_t first = fork();
 	if (first == 0)
@@ -115,6 +151,10 @@ int main(void)
 	if (third == 0)
 		_exit(waits_out_of_order());
 	waitpid(third, &order, 0);
+	const pid_t fourth = fork();
+	if (fourth == 0)
+		exit(exit_during_a_product());
+	waitpid(fourth, &ending, 0);
 	for (size_t f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
 		int n = 1, status = 0;
 		for (;; n++) {
@@ -136,5 +176,5 @@ int main(void)
 		printf("%-40s %6d  failed at each of %d calls\n", faults[f].function, faults[f].result, n - 1);
 	}
 	printf("%d faults, %d with a wrong result\n", points, bad);
-	return bad != 0 || limit != 0 || late != 0 || order != 0;
+	return bad != 0 || limit != 0 || late != 0 || order != 0 || ending != 0;
 }
