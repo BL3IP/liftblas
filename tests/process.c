@@ -1,6 +1,7 @@
 /* process: several threads, fork() before, after and during the first use, and calls while the process ends.
  * Each case runs in a process of its own. Run it with LIFTBLAS=force and OPENBLAS_NUM_THREADS=1: OpenBLAS with OpenMP hangs in a
- * child of fork(), with or without this library. The risky cases need a software driver, or no LiftBLAS at all. */
+ * child of fork(), with or without this library. The risky cases need a software driver, or no LiftBLAS at all.
+ * Not here: threads that still calculate while the process ends. OpenBLAS crashes then, with or without this library. */
 #include "exact.h"
 #include "software.h"
 #include <pthread.h>
@@ -78,14 +79,67 @@ static int at_exit(void)
 	return !exact_run(&large, false);
 }
 
-static int exit_during(void)
+/* Threads that calculate until an exit handler stops them and waits for them, as thread pools do. The handler is older than Vulkan,
+ * so it runs after the library has said goodbye to the GPU: no thread may hang there. */
+static pthread_t pool[4];
+static bool pool_right = true;
+static void join_pool(void)
 {
-	static bool right = true;
-	pthread_t t;
-	for (int i = 0; i < 3; i++)
-		pthread_create(&t, NULL, work_until_stopped, &right);
-	usleep(700000);
-	return !right; /* the threads are still busy */
+	stop = true;
+	for (int i = 0; i < 4; i++)
+		pthread_join(pool[i], NULL);
+	if (!pool_right)
+		_exit(1);
+}
+
+static int exit_with_pool(int microseconds)
+{
+	atexit(join_pool);
+	for (int i = 0; i < 4; i++)
+		pthread_create(&pool[i], NULL, work_until_stopped, &pool_right);
+	usleep(microseconds);
+	return 0;
+}
+static int pool_at_exit(void) { return exit_with_pool(700000); }
+
+static int exit_while_starting(void)
+{
+	int bad = 0, status;
+	for (int i = 0; i < 25; i++) {
+		fflush(NULL);
+		const pid_t pid = fork();
+		if (pid == 0) {
+			alarm(20);
+			exit(exit_with_pool(i * 4000));
+		}
+		bad += waitpid(pid, &status, 0) != pid || status != 0;
+	}
+	return bad ? printf("  %d of 25 went wrong\n", bad), 1 : 0;
+}
+
+static void *work_until_cancelled(void *unused)
+{
+	(void)unused;
+	while (!stop) {
+		exact_run(&large, false);
+		pthread_testcancel();
+	}
+	return NULL;
+}
+
+/* A cancelled thread must not take the GPU with it. */
+static int cancelled(void)
+{
+	for (int i = 0; i < 10; i++) {
+		pthread_t t;
+		pthread_create(&t, NULL, work_until_cancelled, NULL);
+		usleep(100000 + i * 3000);
+		pthread_cancel(t);
+		pthread_join(t, NULL);
+		if (!exact_run(&large, false))
+			return 1;
+	}
+	return 0;
 }
 
 static bool armed;
@@ -102,7 +156,8 @@ int main(int argc, char **argv)
 	static const struct { const char *name; int (*run)(void); bool risky; } cases[] = {{"8 threads", threads, false},
 		{"fork before the first use", fork_before, false}, {"fork after the first use", fork_after, true},
 		{"fork during products", fork_during, true}, {"call from atexit", at_exit, false}, {"call from a destructor", destructor, false},
-		{"exit during products", exit_during, true}};
+		{"pool that ends at exit", pool_at_exit, true},
+		{"exit while Vulkan starts", exit_while_starting, true}, {"cancelled thread", cancelled, true}};
 	int bad = 0, status;
 	small = exact_new(90, 80, 70), large = exact_new(300, 310, 320);
 	const size_t count = sizeof(cases) / sizeof(cases[0]);

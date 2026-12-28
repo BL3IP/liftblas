@@ -13,7 +13,10 @@ jobs:
       - name: CPU only, without a Vulkan driver
         run: VK_DRIVER_FILES=/nonexistent tests/run.sh build/libliftblas.so
       - name: the matrix build must refuse a driver without FP32 matrices
-        run: tests/run.sh build/libliftblas.so
+        run: |
+          LD_PRELOAD=$PWD/build/libliftblas.so LIFTBLAS=force LIFTBLAS_VERBOSE=1 build/compare 2>&1 | tee out
+          grep "no GPU with FP32 cooperative matrices, everything stays on the CPU" out
+          grep " 0 failed" out
       - name: ordinary shader on lavapipe
         run: NEED_GPU=1 tests/run.sh build/plain/libliftblas.so
   fedora:

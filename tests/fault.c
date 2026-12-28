@@ -30,6 +30,26 @@ static int child(const struct exact *list, int count, const char *function, int 
 	return calls() < n ? NOT_REACHED : RIGHT;
 }
 
+/* Import always refused, so A and B are copied: the copies count for LIFTBLAS_MAX_MEMORY=1 too. And no product may ask for A and B
+ * if the limit leaves no room for it. */
+static int limited(const struct exact *list, int count)
+{
+	const struct exact hopeless = exact_new(4096, 90, 100);
+	void *loader = dlopen(LOADER, RTLD_NOW);
+	void (*arm)(const char *, int, int) = (void (*)(const char *, int, int))dlsym(loader, "fault_arm");
+	int (*calls)(void) = (int (*)(void))dlsym(loader, "fault_calls");
+	size_t (*peak)(void) = (size_t (*)(void))dlsym(loader, "fault_peak");
+	int bad = 0;
+	arm("vkGetMemoryHostPointerPropertiesEXT", 0, -1000072003);
+	for (int i = 0; i < count; i++)
+		bad += !exact_run(&list[i], false);
+	const int before = calls();
+	bad += !exact_run(&hopeless, false);
+	printf("limit 1024 KiB, copies included: at most %zu KiB used; %d useless look at A or B\n", peak() / 1024, calls() - before);
+	fflush(stdout);
+	return bad || before == 0 || calls() != before || peak() > (1024 + 64) * 1024; /* 64: the driver's rounding */
+}
+
 int main(void)
 {
 	if (!software_only())
@@ -37,7 +57,12 @@ int main(void)
 	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
 	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
 	const struct exact wide = exact_new(420, 1100, 100), list[] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide};
-	int points = 0, bad = 0;
+	int points = 0, bad = 0, limit = 1;
+	fflush(stdout);
+	const pid_t first = fork();
+	if (first == 0)
+		_exit(limited(list, 5));
+	waitpid(first, &limit, 0);
 	for (size_t f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
 		int n = 1, status = 0;
 		for (;; n++) {
@@ -59,5 +84,5 @@ int main(void)
 		printf("%-40s %6d  failed at each of %d calls\n", faults[f].function, faults[f].result, n - 1);
 	}
 	printf("%d faults, %d with a wrong result\n", points, bad);
-	return bad != 0;
+	return bad != 0 || limit != 0;
 }

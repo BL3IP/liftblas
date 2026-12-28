@@ -14,8 +14,8 @@ CORE = config threads profile gemm gpu device
 TESTS = compare process fault numbers errors
 PRIVATE = $(LIBDIR)/liftblas
 
-all: build/libliftblas.so build/liftblas build/liftblas-calibrate
-tests: build/plain/libliftblas.so $(TESTS:%=build/%) build/fault_loader/libvulkan.so.1
+all: build/libliftblas.so build/liftblas-calibrate
+tests: build/plain/libliftblas.so $(TESTS:%=build/%) build/fault_loader/libvulkan.so.1 build/loading build/libwide.so build/libopenblas64_test.so
 
 build/%.h: shaders/%.comp
 	@mkdir -p $(@D)
@@ -35,14 +35,18 @@ build/plain/libliftblas.so: $(CORE:%=build/plain/%.o) build/plain/blas.o
 	$(CC) -shared -pthread -Wl,-z,nodelete $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
 build/liftblas-calibrate: tools/calibrate.c $(CORE:%=build/%.o)
 	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
-build/liftblas: tools/liftblas.in
-	@mkdir -p $(@D)
-	sed 's|@PRIVATE@|$(PRIVATE)|' $< > $@
-	chmod 755 $@
 
 $(TESTS:%=build/%): build/%: tests/%.c tests/exact.h tests/software.h
 	@mkdir -p $(@D)
 	$(CC) -std=gnu17 -Wall -Wextra -pthread $(CFLAGS) $(LDFLAGS) -o $@ $< $(BLAS) -ldl -lm
+# not linked with a BLAS: LiftBLAS brings sgemm_
+build/loading: tests/loading.c tests/exact.h tests/software.h
+	@mkdir -p $(@D)
+	$(CC) -std=gnu17 -Wall -Wextra -pthread -rdynamic -Wl,--unresolved-symbols=ignore-all $(CFLAGS) $(LDFLAGS) -o $@ $< -ldl
+# the same library under a name that LiftBLAS does not know, and under one that it takes for 64 bits
+build/libwide.so build/libopenblas64_test.so: tests/wide_blas.c
+	@mkdir -p $(@D)
+	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $<
 build/fault_loader/libvulkan.so.1: tests/fault_vulkan.c
 	@mkdir -p $(@D)
 	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $< -ldl
@@ -50,11 +54,13 @@ build/fault_loader/libvulkan.so.1: tests/fault_vulkan.c
 check: all tests
 	tests/run.sh build/plain/libliftblas.so
 check-gpu: all tests
-	tests/run.sh build/libliftblas.so
+	NEED_GPU=1 tests/run.sh build/libliftblas.so
 
 install: all
 	install -Dm755 build/libliftblas.so $(DESTDIR)$(PRIVATE)/libliftblas.so
-	install -Dm755 build/liftblas $(DESTDIR)$(PREFIX)/bin/liftblas
+	install -d $(DESTDIR)$(PREFIX)/bin
+	sed 's|@PRIVATE@|$(PRIVATE)|' tools/liftblas.in > $(DESTDIR)$(PREFIX)/bin/liftblas
+	chmod 755 $(DESTDIR)$(PREFIX)/bin/liftblas
 	install -Dm755 build/liftblas-calibrate $(DESTDIR)$(PREFIX)/bin/liftblas-calibrate
 uninstall:
 	rm -f $(DESTDIR)$(PRIVATE)/libliftblas.so $(DESTDIR)$(PREFIX)/bin/liftblas $(DESTDIR)$(PREFIX)/bin/liftblas-calibrate

@@ -27,7 +27,7 @@ static struct exact exact_new(int m, int n, int k)
 }
 
 /* C = 3 C - 2 A B, by columns or by rows (as the transposed product) */
-static bool exact_run(const struct exact *e, bool by_row)
+__attribute__((unused)) static bool exact_run(const struct exact *e, bool by_row)
 {
 	float *c = malloc(4ul * e->m * e->n);
 	memcpy(c, e->before, 4ul * e->m * e->n);
