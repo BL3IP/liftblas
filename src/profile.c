@@ -8,8 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Measured against the fastest CPU library that we had. The start is the slowest one seen, 9 to 68 ms. */
 static const struct profile measured[] = {
-	{.device = "Apple M5 Max", .cpu_rate = 2.9e12, .gpu_rate = 11e12, .call_cost = 200e-6, .in_cost = 12e-12, .out_cost = 25e-12, .start_cost = 0.1, .margin = 1.15},
+	{.device = "Apple M5 Max", .cpu_rate = 2.825e12, .gpu_rate = 13.98e12, .call_cost = 181e-6, .in_cost = 12.55e-12, .out_cost = 12.02e-12, .start_cost = 0.07, .margin = 1.56},
 };
 static struct profile active;
 static bool from_file;
