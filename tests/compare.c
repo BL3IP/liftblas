@@ -45,7 +45,7 @@ static void run(const struct call *q, const float *a, const float *b, float *c)
 
 static int same_kind(double want, float got)
 {
-	return isnan(want) ? isnan(got) : isinf(want) ? isinf(got) && signbit(want) == signbit(got) : 0;
+	return isnan(want) ? isnan(got) : isinf(want) ? isinf(got) && (want < 0) == (got < 0) : 0;
 }
 
 /* c: result, c0: the same memory before the call, both `size` numbers long */

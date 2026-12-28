@@ -1,5 +1,6 @@
 #!/bin/sh
 # run.sh LIBRARY: all tests with this build of the library. Without a usable Vulkan device only the way to the CPU is tested.
+[ "$(uname)" = Linux ] || { echo "Linux only. On macOS these tests are suspected of a kernel panic in the GPU driver." >&2; exit 1; }
 cd "$(dirname "$0")/.." || exit 1
 library=$PWD/$1 bad=0
 with() { env LD_PRELOAD="$library" "$@"; }

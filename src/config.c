@@ -1,9 +1,6 @@
 #define _GNU_SOURCE
 #include "liftblas.h"
 #include <locale.h>
-#ifdef __APPLE__
-#include <xlocale.h>
-#endif
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -17,11 +14,7 @@ static pthread_once_t once = PTHREAD_ONCE_INIT;
 
 static const char *variable(const char *name)
 {
-#ifdef __linux__
 	const char *value = secure_getenv(name);
-#else
-	const char *value = getenv(name);
-#endif
 	return value && *value ? value : NULL;
 }
 

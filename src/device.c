@@ -10,11 +10,7 @@
 INSTANCE_FUNCTIONS(DEFINE)
 DEVICE_FUNCTIONS(DEFINE)
 
-#ifdef __APPLE__
-static const char LOADER[] = "libvulkan.1.dylib";
-#else
 static const char LOADER[] = "libvulkan.so.1";
-#endif
 #ifdef LIFTBLAS_PLAIN /* test build: the multiply shader without matrix units, for any Vulkan device */
 static const bool PLAIN = true;
 #else

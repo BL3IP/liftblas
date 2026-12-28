@@ -5,11 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#ifdef __APPLE__
-#define LOADER "libvulkan.1.dylib"
-#else
-#define LOADER "libvulkan.so.1"
-#endif
+static const char LOADER[] = "libvulkan.so.1";
 enum { TIMEOUT = 2, NO_HOST_MEMORY = -1, NO_DEVICE_MEMORY = -2, LOST = -4 };
 static const struct { const char *function; int result; } faults[] = {
 	{"vkCreateInstance", -9}, {"vkEnumeratePhysicalDevices", -3}, {"vkEnumerateDeviceExtensionProperties", NO_HOST_MEMORY},

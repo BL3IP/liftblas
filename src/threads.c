@@ -32,11 +32,9 @@ static size_t allowed_threads(void)
 		const size_t limit = allowed_by_variable(names[i]);
 		most = limit < most ? limit : most;
 	}
-#ifdef __linux__
 	cpu_set_t set;
 	if (sched_getaffinity(0, sizeof(set), &set) == 0 && (size_t)CPU_COUNT(&set) < most)
 		most = (size_t)CPU_COUNT(&set);
-#endif
 	return most;
 }
 

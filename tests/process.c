@@ -44,7 +44,9 @@ static int in_child(void)
 	const pid_t pid = fork();
 	if (pid == 0)
 		exit(!exact_run(&small, false) || !exact_run(&large, true));
-	return waitpid(pid, &status, 0) != pid || status != 0;
+	if (waitpid(pid, &status, 0) != pid || status)
+		return printf("  child: %s %d\n", WIFSIGNALED(status) ? "signal" : "exit code", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+	return 0;
 }
 
 static int fork_before(void) { return in_child() || !exact_run(&large, false); }
@@ -93,7 +95,8 @@ __attribute__((destructor)) static void in_destructor(void)
 }
 static int destructor(void) { return armed = true, !exact_run(&large, false); }
 
-int main(void)
+/* process [CASE]: all cases, or the one with this number */
+int main(int argc, char **argv)
 {
 	static const struct { const char *name; int (*run)(void); } cases[] = {{"8 threads", threads}, {"fork before the first use", fork_before},
 		{"fork after the first use", fork_after}, {"fork during products", fork_during}, {"call from atexit", at_exit},
@@ -102,7 +105,7 @@ int main(void)
 	small = exact_new(90, 80, 70), large = exact_new(300, 310, 320);
 	const char *mode = getenv("LIFTBLAS");
 	const size_t count = sizeof(cases) / sizeof(cases[0]) - (!mode || strcmp(mode, "force"));
-	for (size_t i = 0; i < count; i++) {
+	for (size_t i = argc > 1 ? strtoul(argv[1], NULL, 10) : 0; i < (argc > 1 ? strtoul(argv[1], NULL, 10) + 1 : count); i++) {
 		fflush(NULL);
 		const pid_t pid = fork();
 		if (pid == 0) {
@@ -111,7 +114,9 @@ int main(void)
 		}
 		if (waitpid(pid, &status, 0) != pid)
 			return 1;
-		printf("%-28s %s\n", cases[i].name, status ? "FAILED" : "right");
+		printf("%-28s %s", cases[i].name, status ? "FAILED" : "right\n");
+		if (status)
+			printf(", %s %d\n", WIFSIGNALED(status) ? "signal" : "exit code", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
 		bad += status != 0;
 	}
 	return bad != 0;
