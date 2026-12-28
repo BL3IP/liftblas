@@ -100,7 +100,7 @@ LiftBLAS: 4e751d7
 
 </details>
 
-The raw files are in `results/`, made by `tools/measure.sh`, `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns them into the long tables. They were measured with commit 4e751d7. Later changes concern the start in programs with several threads and the end of a program. One of them is in the way of every product on the GPU: the lock is now taken with a time limit; its effect on speed was not measured.
+The raw files are in `results/`, made by `tools/measure.sh`, `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns them into the long tables. They were measured with commit 4e751d7. Later changes concern the start in programs with several threads, and tests. One of them is in the way of every product on the GPU: the lock is now taken with a time limit; its effect on speed was not measured.
 
 ## Use
 
@@ -173,7 +173,7 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same two names
 - **Names.** The library exports eight names of BLAS functions. A program that looks for one of them with `dlsym(RTLD_DEFAULT, ...)` finds it, even if no BLAS has it. Calling it then ends the program with a message.
 - **fork().** A child of a process that has already used the GPU stays on the CPU. **It must end with `_exit()` or `exec()`**, as the children of Python's `multiprocessing` do. A normal `exit()` can hang in the Vulkan driver, which waits for threads that only the parent has. `LIFTBLAS=off`, or a fork before the first large product, avoids this. A child that is made before that can use the GPU.
 - **Only the main thread starts Vulkan.** Products of other threads stay on the CPU until the main thread has started it with a product of its own. So a program that calls BLAS only from other threads, a thread pool for example, does not use the GPU at all. To change that, let the main thread make large products until `LIFTBLAS_VERBOSE=1` reports the start. One is usually not enough: the start has to pay, see "Who gets a product". With the built-in numbers for the M5 Max a single product does that only from about 5400 x 5400 x 5400. The savings of smaller ones add up, those of other threads included. The reason: if `main()` returned while another thread is starting Vulkan, the driver would crash the program. What is left is a program where another thread calls `exit()` during the start in the main thread, some 20 to 100 ms once per program.
-- **Products in the constructor of a library.** They are right, but they can be slow. In the main thread, the first one can wait for a driver that needs the lock of the dynamic loader: with lavapipe the start gave up after 10 s (`LIFTBLAS_TIMEOUT`), and the CPU did the product. In another thread it can wait as long for its turn.
+- **Products in the constructor of a library.** They are right, but they can be slow. In the main thread, the first one can wait for a driver that needs the lock of the dynamic loader: with lavapipe the start gave up after 10 s (`LIFTBLAS_TIMEOUT`), and the CPU did the product. In another thread, each product can wait as long for its turn.
 - **Do not kill a program while a product runs, on an Apple M5 with a current Aurora kernel.** A GPU program that is killed, with Ctrl-C too, can stop the GPU until the next restart. This is a limit of the kernel and concerns every GPU program, see [linux#8957](https://github.com/aurora-silicon/linux/issues/8957). A fix is tested, but not merged. Let a running product finish first.
 
 ## Tests
@@ -195,9 +195,10 @@ Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2,
 - A GPU that computes wrong only now and then. The self test at the start finds a broken driver, not a rare error later.
 - Two programs that use the GPU for large products at the same time, and long runs of hours.
 - Sleep and wake-up of the computer during a product.
-- Programs with 64-bit integers and sizes beyond 2^31, AMD drivers, x86 with a real GPU, big-endian computers (it does not compile there).
+- Sizes beyond 2^31 with 64-bit integers. LiftBLAS recognises libraries with 64-bit integers under the plain names only by their file name. With one that it does not know, such a product could be wrong.
+- Programs with 64-bit integers on a real GPU, AMD drivers, x86 with a real GPU, big-endian computers (it does not compile there).
 - PyTorch and other large programs. NumPy is tested.
-- NVIDIA cards. The driver 620.85.02 lists no FP32 matrix shape for an RTX 5080 Laptop GPU, so LiftBLAS should leave everything on the CPU there. For NVIDIA cards the CUDA Toolkit has [NVBLAS](https://docs.nvidia.com/cuda/nvblas/index.html), which redirects SGEMM and other BLAS calls to the GPU in a similar way.
+- NVIDIA cards. The driver 620.85.02 lists no FP32 matrix shape for an RTX 5080 Laptop GPU, so LiftBLAS should leave everything on the CPU there. For NVIDIA cards the CUDA Toolkit has [NVBLAS](https://docs.nvidia.com/cuda/nvblas/index.html), which redirects SGEMM and other BLAS calls to the GPU in a similar way, but only under their Fortran names (`sgemm_`, `sgemm`), not `cblas_sgemm`.
 - A missing barrier between the two shaders. When it is taken out, lavapipe still gives the right result, so no test shows that it is needed or that it works.
 
 ## Licence
