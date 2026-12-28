@@ -100,7 +100,7 @@ LiftBLAS: 4e751d7
 
 </details>
 
-The raw files are in `results/`, made by `tools/measure.sh`, `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns them into the long tables. They were measured with commit 4e751d7. Later changes concern programs with several threads and the end of a program, not the way of a product in the main thread.
+The raw files are in `results/`, made by `tools/measure.sh`, `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns them into the long tables. They were measured with commit 4e751d7. Later changes concern the start in programs with several threads and the end of a program. One of them is in the way of every product on the GPU: the lock is now taken with a time limit; its effect on speed was not measured.
 
 ## Use
 
