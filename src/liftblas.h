@@ -52,6 +52,7 @@ size_t gpu_columns(const struct product *); /* how many columns of T fit into me
 const float *gpu_multiply(const struct product *, size_t first_column, size_t columns, size_t *ld); /* NULL: failed */
 void gpu_end(void);
 const char *gpu_name(void);
+void gpu_before_exit(void);                 /* for atexit() */
 double gpu_longest_job(void);               /* s */
 
 /* gemm.c: C = alpha op(A) op(B) + beta C, column-major */

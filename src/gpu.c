@@ -59,7 +59,7 @@ __attribute__((constructor)) static void watch_fork(void) { pthread_atfork(NULL,
 /* Runs before the driver's own clean-up. Later calls, from destructors for example, use the CPU. Another thread may be in a
  * product: it stops after the jobs that it has submitted. The lock is given back, because threads that wait for it must go on.
  * The wait has an end, because exit() may have been called by a signal handler of the very thread that holds the lock. */
-static void before_exit(void)
+void gpu_before_exit(void)
 {
 	const struct timespec pause = {0, 1000000};
 	atomic_store(&closing, true);
@@ -385,8 +385,9 @@ bool gpu_start(void)
 	if (atomic_compare_exchange_strong(&state, &expected, STARTING)) {
 		const double begin = now();
 		rate = FIRST_RATE;
-		/* Handlers run in reverse order. The first is for an exit() during the start, the second runs before those of the driver. */
-		const bool good = atexit(before_exit) == 0 && device_open(&device) && self_test() && atexit(before_exit) == 0;
+		/* Handlers run in reverse order, and ours must run before those of the driver, also if exit() comes during the start.
+		 * So it is registered again after each step that may have added one: here, and twice in device_open(). */
+		const bool good = atexit(gpu_before_exit) == 0 && device_open(&device) && self_test() && atexit(gpu_before_exit) == 0;
 		expected = STARTING;
 		atomic_compare_exchange_strong(&state, &expected, good ? READY : DEAD);
 		if (good)

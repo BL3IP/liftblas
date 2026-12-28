@@ -132,15 +132,18 @@ static int exits(int first, int step, int count)
 static int pool_at_exit(void) { return exits(400000, 1370, 60); }
 static int exit_while_starting(void) { return exits(0, 4000, 25); }
 
-/* Working buffers that end with a page, once per process: does a shader read beyond the end? If the next page is free, it crashes. */
+/* Working buffers that end with a page: does a shader read beyond the end? It crashes if the next page is free. That depends on the
+ * layout of the memory, so each try is a new program: children of fork() all have the same layout. */
 static int whole_pages(void)
 {
 	for (int i = 0; i < 200; i++) {
 		int status;
 		fflush(NULL);
 		const pid_t pid = fork();
-		if (pid == 0)
-			_exit(!exact_run(&large, false));
+		if (pid == 0) {
+			execl("/proc/self/exe", "process", "one", (char *)NULL);
+			_exit(3);
+		}
 		if (waitpid(pid, &status, 0) != pid || status)
 			return printf("  process %d: %s\n", i, WIFSIGNALED(status) ? "crashed" : "wrong"), 1;
 	}
@@ -190,6 +193,8 @@ int main(int argc, char **argv)
 		{"exit while Vulkan starts", exit_while_starting, true}, {"cancelled thread", cancelled, true}, {"buffers of whole pages", whole_pages, true}};
 	int bad = 0, status;
 	small = exact_new(90, 80, 70), large = exact_new(300, 310, 320);
+	if (argc > 1 && !strcmp(argv[1], "one"))
+		return !exact_run(&large, false);
 	const size_t count = sizeof(cases) / sizeof(cases[0]);
 	const bool risk = !getenv("LD_PRELOAD") || software_only();
 	for (size_t i = argc > 1 ? strtoul(argv[1], NULL, 10) : 0; i < (argc > 1 ? strtoul(argv[1], NULL, 10) + 1 : count); i++) {
