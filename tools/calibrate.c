@@ -195,15 +195,21 @@ static bool calibrate(struct rates *r, size_t bytes, void *cpu, int largest, boo
 	}
 	printf("# %cGEMM, median of %d turns\n%7s %7s %7s %10s %10s %10s %10s %7s %9s  %s\n", bytes == sizeof(double) ? 'D' : 'S', RUNS, "m", "n", "k", "cpu ms",
 	       "gpu ms", "cpu GF/s", "gpu GF/s", "factor", "model ms", "goes to");
+	const bool known = r->cpu_rate > 0;
 	bool kept = true;
 	for (int i = 0; i < count; i++) {
 		const struct shape *s = &list[i];
+		char model[32] = "-";
 		const double gigaflop = 2e-9 * s->m * s->n * s->k;
 		const bool gpu = profile_saving(r, (double)bytes, s->m, s->n, s->k) > 0;
 		kept = kept && (!gpu || s->cpu >= RULE * s->gpu);
-		printf("%7d %7d %7d %10.3f %10.3f %10.0f %10.0f %7.2f %9.3f  %s\n", s->m, s->n, s->k, s->cpu * 1e3, s->gpu * 1e3, gigaflop / s->cpu,
-		       gigaflop / s->gpu, s->cpu / s->gpu, profile_gpu_time(r, (double)bytes, s->m, s->n, s->k) * 1e3, gpu ? "GPU" : "CPU");
+		if (known)
+			snprintf(model, sizeof(model), "%.3f", profile_gpu_time(r, (double)bytes, s->m, s->n, s->k) * 1e3);
+		printf("%7d %7d %7d %10.3f %10.3f %10.0f %10.0f %7.2f %9s  %s\n", s->m, s->n, s->k, s->cpu * 1e3, s->gpu * 1e3, gigaflop / s->cpu,
+		       gigaflop / s->gpu, s->cpu / s->gpu, model, gpu ? "GPU" : "CPU");
 	}
+	if (!known)
+		puts("# the profile in use has no numbers for these products, so all of them stay on the CPU");
 	printf("# rule (at least %.1f times faster on the GPU, or it stays on the CPU): %s\n", RULE, kept ? "kept" : "BROKEN");
 	return kept || !only_print;
 }
@@ -240,13 +246,14 @@ int main(int argc, char **argv)
 	if (!calibrate(&p.single, sizeof(float), single, largest, only_print, begin))
 		return 1;
 	struct shape first = {256, 256, 256, 0, 0};
-	bool good = true;
-	if (measure(&first, sizeof(double), twice)) {
-		good = calibrate(&p.twice, sizeof(double), twice, largest, only_print, begin);
-	} else {
+	const bool works = measure(&first, sizeof(double), twice), good = !works || calibrate(&p.twice, sizeof(double), twice, largest, only_print, begin);
+	if (!works)
 		puts("# DGEMM does not work on this GPU, it stays on the CPU");
+	else if (!good && !only_print)
+		puts("# DGEMM could not be measured, it stays on the CPU. The numbers of SGEMM are kept.");
+	if (!works || (!good && !only_print))
 		p.twice = (struct rates){0};
-	}
 	printf("# longest job on the GPU: %.1f ms\n", gpu_longest_job() * 1e3);
-	return !good || (!only_print && !write_profile(&p));
+	const bool written = only_print || write_profile(&p);
+	return !good || !written;
 }

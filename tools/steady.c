@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /* steady LIBRARY single|double gpu|cpu N SECONDS: the same product of N x N normal numbers again and again, on the GPU or by the cblas_?gemm of
- * LIBRARY. Prints the rate of the first 5 and of the last 20 seconds, and on Apple computers the power of the whole computer. It ends
- * by itself between two products. */
+ * LIBRARY. Prints the rate of the products that began in the first 5 seconds and of those that ended in the last 20, and on Apple
+ * computers the power of the whole computer. It ends by itself between two products. */
 #include "liftblas.h"
 #include <dlfcn.h>
 #include <glob.h>
@@ -94,6 +94,7 @@ int main(int argc, char **argv)
 	void *library = argc == 6 ? dlopen(argv[1], RTLD_NOW) : NULL, *cpu = library ? dlsym(library, twice ? "cblas_dgemm" : "cblas_sgemm") : NULL;
 	if (n < 1 || n > 32768 || !(seconds >= BEGINNING + END) || !cpu)
 		return fputs("steady LIBRARY single|double gpu|cpu N SECONDS, at least 25 of them\n", stderr), 2;
+	setenv("LIFTBLAS", "force", 1); /* whatever the profile in use says */
 	const size_t side = (size_t)n, bytes = twice ? sizeof(double) : sizeof(float), size = side * side * bytes;
 	void *a = malloc(size), *b = malloc(size), *c = calloc(side * side, bytes);
 	if (!a || !b || !c || (gpu && !gpu_start()))
@@ -115,8 +116,9 @@ int main(int argc, char **argv)
 			((c_dgemm *)cpu)(COLUMN_MAJOR, PLAIN, PLAIN, n, n, n, 1, a, n, b, n, 0, c, n);
 		else
 			((c_sgemm *)cpu)(COLUMN_MAJOR, PLAIN, PLAIN, n, n, n, 1, a, n, b, n, 0, c, n);
+		const bool early = done - begin < BEGINNING;
 		spent = now() - done, done += spent, products++;
-		if (done - begin <= BEGINNING)
+		if (early)
 			first = products * flops / (done - begin);
 		if (done - begin >= seconds - END)
 			last += spent, in_last++;
