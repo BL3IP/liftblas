@@ -12,10 +12,13 @@
 #include <errno.h>
 #include <fenv.h>
 #include <math.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define TINY ONLY(1.1e-30f, 1.1e-300)
 #define HUGE_ONE ONLY(1.1e30f, 1.1e300)
@@ -138,6 +141,32 @@ static int wrong_flushed(int m, int n, int k, real alpha)
 	return bad || !kept;
 }
 
+static sigjmp_buf after_trap;
+static void trapped(int signal) { (void)signal; siglongjmp(after_trap, 1); }
+
+/* A program may leave the handler of a trap with a jump. The GPU must be free then: run.sh looks whether it did the next one. */
+static int wrong_after_trap(c_gemm *cpu, const struct test *overflow, const struct test *next)
+{
+	real *a = matrix(overflow->a, overflow->m, overflow->k), *b = matrix(overflow->b, overflow->k, overflow->n), *c = matrix(ONE, overflow->m, overflow->n);
+	volatile bool jumped = true;
+	signal(SIGFPE, trapped);
+	if (!sigsetjmp(after_trap, 1)) {
+		feclearexcept(FE_ALL_EXCEPT);
+		feenableexcept(SERIOUS);
+		raised_by(C_GEMM, overflow, a, b, c);
+		jumped = false;
+	}
+	fedisableexcept(FE_ALL_EXCEPT);
+	signal(SIGFPE, SIG_DFL);
+	printf("%s  trap because alpha T overflows\n", jumped ? "right" : "WRONG");
+	fflush(stdout);
+	alarm(60);
+	const int bad = !jumped + wrong(cpu, next, 0, SERIOUS);
+	alarm(0);
+	free(a), free(b), free(c);
+	return bad;
+}
+
 int main(int argc, char **argv)
 {
 	static const struct test tests[] = {
@@ -173,7 +202,9 @@ int main(int argc, char **argv)
 	}
 	for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
 		bad += wrong(cpu, &tests[i], 0, on);
-	if (!on)
+	if (on)
+		bad += wrong_after_trap(cpu, &overflow, &tests[0]);
+	else
 		bad += wrong(cpu, &tests[0], FE_DIVBYZERO, 0) + wrong(cpu, &overflow, 0, 0);
 	printf("%d wrong\n", bad);
 	return bad != 0;

@@ -200,7 +200,7 @@ static void *in_turn(void *context)
 			c[j] = 7;
 		const size_t done = gemm_run(&(struct gemm){.bytes = 8, .m = REFUSAL_ROWS, .n = REFUSAL_COLUMNS, .k = REFUSAL_DEPTH, .lda = REFUSAL_ROWS,
 			.ldb = REFUSAL_DEPTH, .ldc = REFUSAL_ROWS, .alpha = 1, .beta = 0, .a = r->a[way], .b = r->b[way], .c = c});
-		bool good = done == (way ? 0 : REFUSAL_COLUMNS);
+		bool good = done == (way ? 0 : REFUSAL_COLUMNS) && !fetestexcept(FE_ALL_EXCEPT); /* C is exact, our own steps are not */
 		for (size_t j = 0; j < count; j++)
 			good = good && c[j] == (way ? 7 : r->want[j]);
 		wrong += !good;
