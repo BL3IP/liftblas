@@ -2,7 +2,8 @@
 /* A Vulkan loader for tests: it passes everything on to the real one, but lets the n-th call of one function fail.
  * It also counts the memory that is not imported, and three variables change the device:
  * FAULT_SLOW=n waits n ms in each submission, FAULT_LOADS=1 uses the dynamic loader there, as a driver may that loads a part of itself late.
- * FAULT_DISCRETE=1 calls it a graphics card, FAULT_WRONG=1 makes one number of each result wrong, FAULT_NO_IMPORT=1 refuses all imports.
+ * FAULT_DISCRETE=1 calls it a graphics card, FAULT_NO_IMPORT=1 refuses all imports, FAULT_WRONG=n makes one number of each result wrong as
+ * soon as the library has n buffers that the CPU can read: 1 meets the first product of all, 2 the first one of DGEMM.
  * It is built as libvulkan.so.1 and found through LD_LIBRARY_PATH, so the library under test needs no code for this. */
 #include <dlfcn.h>
 #include <stdatomic.h>
@@ -30,7 +31,8 @@ EXPORT void fault_arm(const char *function, int n, int r)
 EXPORT int fault_calls(void) { return atomic_load(&calls); }
 EXPORT size_t fault_peak(void) { return atomic_load(&peak); }
 static atomic_int abandoned, freed_late;
-EXPORT int fault_freed_late(void) { return atomic_load(&freed_late); } /* frees after a wait that failed: the job may still run */
+static atomic_int jobs; /* that nobody has waited for */
+EXPORT int fault_freed_late(void) { return atomic_load(&freed_late); } /* frees while a job may still run */
 
 static int due(const char *function) { return !strcmp(function, target) && (atomic_fetch_add(&calls, 1) + 1 == countdown || !countdown); } /* 0: always */
 
@@ -82,7 +84,7 @@ static VkResult VKAPI_CALL wrap_vkAllocateMemory(VkDevice device, const VkMemory
 
 static void VKAPI_CALL wrap_vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *a)
 {
-	if (memory && atomic_load(&abandoned))
+	if (memory && (atomic_load(&abandoned) || atomic_load(&jobs)))
 		atomic_fetch_add(&freed_late, 1);
 	for (int i = 0; i < 64; i++)
 		if (memory && owned[i].memory == memory)
@@ -99,9 +101,8 @@ static VkResult VKAPI_CALL wrap_vkMapMemory(VkDevice device, VkDeviceMemory memo
 	return r;
 }
 
-/* The jobs that nobody has waited for, oldest first. A wait for a younger one takes the time of the older ones for its own. */
+/* These jobs, oldest first. A wait for a younger one takes the time of the older ones for its own. */
 static VkFence running[16];
-static atomic_int jobs;
 static int most_jobs, out_of_order;
 EXPORT int fault_running(void) { return jobs; }
 EXPORT int fault_most_jobs(void) { return most_jobs; }
@@ -139,7 +140,11 @@ static VkResult VKAPI_CALL wrap_vkWaitForFences(VkDevice device, uint32_t count,
 	if (r != VK_SUCCESS)
 		atomic_store(&abandoned, 1);
 	waited_for(fences[0]);
-	for (int i = 0; r == VK_SUCCESS && getenv("FAULT_WRONG") && i < 64; i++)
+	const char *wrong = getenv("FAULT_WRONG");
+	int readable = 0;
+	for (int i = 0; i < 64; i++)
+		readable += owned[i].memory && owned[i].mapped;
+	for (int i = 0; r == VK_SUCCESS && wrong && readable >= atoi(wrong) && i < 64; i++)
 		if (owned[i].memory && owned[i].mapped)
 			owned[i].mapped[0] += 100;
 	return r;

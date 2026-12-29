@@ -17,7 +17,7 @@ TESTS = compare process fault numbers errors worker load traps
 PRIVATE = $(LIBDIR)/liftblas
 
 all: build/libliftblas.so build/liftblas-calibrate
-TESTED = $(TESTS) loading plugin.so libwide.so libopenblas64_test.so
+TESTED = $(TESTS) loading plugin.so libwide.so libopenblas64_test.so names stub.so
 tests: build/plain/libliftblas.so build/steady build/steps build/plain/steps build/fault_loader/libvulkan.so.1 $(TESTED:%=build/single/%) $(TESTED:%=build/double/%)
 
 build/%.h: shaders/%.comp
@@ -71,6 +71,12 @@ build/$(1)/loading: tests/loading.c tests/real.h tests/exact.h tests/software.h
 build/$(1)/libwide.so build/$(1)/libopenblas64_test.so: tests/wide_blas.c tests/real.h
 	@mkdir -p $$(@D)
 	$$(CC) $$(TEST_FLAGS) $(2) -fPIC -shared $$(CFLAGS) -o $$@ $$<
+build/$(1)/names: tests/names.c tests/real.h
+	@mkdir -p $$(@D)
+	$$(CC) $$(TEST_FLAGS) $(2) $$(CFLAGS) $$(LDFLAGS) -o $$@ $$< -ldl
+build/$(1)/stub.so: tests/stub.c
+	@mkdir -p $$(@D)
+	$$(CC) $$(TEST_FLAGS) -fPIC -shared $$(CFLAGS) -o $$@ $$<
 endef
 $(eval $(call TEST_RULES,single,))
 $(eval $(call TEST_RULES,double,-DDOUBLE))

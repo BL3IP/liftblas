@@ -82,15 +82,17 @@ if [ $precision = double ]; then
 		echo "SKIPPED difficult inputs: they need Python"
 	fi
 fi
+check "every name of GEMM, with integers of 32 and 64 bits" with LIFTBLAS=force $programs/names $programs/stub.so
 check "loaded by a thread: only the main thread starts Vulkan" env LIFTBLAS=force $programs/worker "$library"
 software=1; grep -q SKIPPED "$out/process" && software=0
 faulty() { with LIFTBLAS_MAX_MEMORY=$small LD_LIBRARY_PATH="$PWD/build/fault_loader${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" REAL_VULKAN="$real" "$@"; }
 real=${REAL_VULKAN:-$(ldconfig -p | sed -n 's/.*libvulkan.so.1 .*=> //p' | head -1)}
 
 # LIFTBLAS=auto with a profile that calls the CPU very slow. Auto never takes a software driver, so the loader for tests hides that.
+# profile DEVICE [flop/s of the CPU]
 profile() {
 	printf 'device = %s\nstart_cost = 0\n' "$1" > "$out/profile"
-	for p in "" double_; do printf "${p}%s\n" "cpu_rate = 1.5e7" "gpu_rate = 1e15" "call_cost = 0" "in_cost = 0" "out_cost = 0" "margin = 1"; done >> "$out/profile"
+	for p in "" double_; do printf "${p}%s\n" "cpu_rate = ${2:-1.5e7}" "gpu_rate = 1e15" "call_cost = 0" "in_cost = 0" "out_cost = 0" "margin = 1"; done >> "$out/profile"
 }
 # auto GPU|CPU NAME [VARIABLE=...]: everything must be right, and the products must be done there
 auto() {
@@ -111,12 +113,27 @@ if locale -a 2>/dev/null | grep -qi '^de_DE.utf'; then
 else
 	echo "SKIPPED a program with a decimal comma: the locale de_DE.UTF-8 is not installed"
 fi
+# wide CODE NAME: a product that needs 26 planes
+wide() {
+	code=$1 name=$2; set -- LIFTBLAS=auto LIFTBLAS_MAX_MEMORY=1024 LIFTBLAS_PROFILE="$out/profile" $inner/steps wide
+	if [ $software = 1 ]; then faulty FAULT_DISCRETE=1 "$@"; else env "$@"; fi > "$out/wide" 2>&1
+	[ $? = $code ]; result $? "$name: $(tail -1 "$out/wide")"
+}
+if [ $precision = double ]; then
+	wide 0 "a product that needs many planes, if the profile says that they pay"
+	profile "$device" 9.99e14
+	wide 3 "the same, if only 16 planes pay"
+fi
 profile "Another GPU"
 auto CPU "LIFTBLAS=auto with the profile of another GPU"
 
 [ $software = 1 ] || { echo "SKIPPED injected faults: only with a software driver"; exit $bad; }
 faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 FAULT_WRONG=1 $programs/compare 7 > "$out/wrong" 2>&1; result $? "a GPU that computes one wrong number: all results are right"
 grep -q "wrong result in the self test" "$out/wrong" && [ "$(gpu_products "$out/wrong")" = "0 0" ]; result $? "it is refused at the start"
+if [ $precision = double ]; then
+	faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 FAULT_WRONG=2 $programs/compare 7 > "$out/wrong" 2>&1; result $? "a GPU that computes only DGEMM wrong: all results are right"
+	set -- $(gpu_products "$out/wrong"); grep -q "wrong result in the self test for FP64" "$out/wrong" && [ "$1" = 0 ]; result $? "DGEMM stays on the CPU"
+fi
 faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 LIFTBLAS_MAX_MEMORY=1024 FAULT_NO_IMPORT=1 $programs/compare 8 > "$out/copy" 2>&1; result $? "a GPU that cannot see the memory of the program: A and B are copied"
 set -- $(gpu_products "$out/copy"); [ "${1:-0}" -gt 0 ] && [ "${2:-99}" -le $returned ]; result $? "${1:-0} products with copies on the GPU"
 for delay in 3 8 15; do
