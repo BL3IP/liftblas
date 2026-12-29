@@ -38,9 +38,9 @@ build/exact.h: Makefile build/scan.h build/merge.h build/multiply8.h $(PLANES:%=
 	echo "enum { VARIANTS = $(words $(PLANES)) };"; \
 	echo "static const struct { uint32_t planes; struct code split, join; } variants[VARIANTS] = {"; \
 	for p in $(PLANES); do echo "	{$$p, {split_$${p}_spirv, sizeof(split_$${p}_spirv)}, {join_$${p}_spirv, sizeof(join_$${p}_spirv)}},"; done; echo "};"; } > $@
-build/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/pack.h build/multiply.h build/exact.h
+build/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h src/model.h build/pack.h build/multiply.h build/exact.h
 	$(CC) $(FLAGS) -Ibuild $(CPPFLAGS) $(CFLAGS) -c $< -o $@
-build/plain/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/plain/pack.h build/plain/multiply.h build/exact.h
+build/plain/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h src/model.h build/plain/pack.h build/plain/multiply.h build/exact.h
 	$(CC) $(FLAGS) -Ibuild/plain -Ibuild -DLIFTBLAS_PLAIN $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # nodelete: threads and exit handlers of the driver may still run when a program closes the library
@@ -81,9 +81,9 @@ endef
 $(eval $(call TEST_RULES,single,))
 $(eval $(call TEST_RULES,double,-DDOUBLE))
 # this one tests inner functions of the library
-build/steps: tests/steps.c tests/model.h $(CORE:%=build/%.o)
+build/steps: tests/steps.c src/model.h $(CORE:%=build/%.o)
 	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) -ldl -lm
-build/plain/steps: tests/steps.c tests/model.h $(CORE:%=build/plain/%.o)
+build/plain/steps: tests/steps.c src/model.h $(CORE:%=build/plain/%.o)
 	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) -ldl -lm
 build/fault_loader/libvulkan.so.1: tests/fault_vulkan.c
 	@mkdir -p $(@D)

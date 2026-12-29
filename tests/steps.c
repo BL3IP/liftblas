@@ -3,7 +3,8 @@
  * steps [SECONDS [SEED]]: random shapes, steps, transposes, exponents, scales and numbers of planes. Every entry must be bit for bit
  * that of the exact model.
  * steps serve: products for oracle.py, with the scales and planes of the rule.
- * steps wide: a product that needs more than USUAL_PLANES planes. The exit code is 0 if the GPU does it, and 3 if the CPU must. */
+ * steps wide: a product that needs more than USUAL_PLANES planes, and then an ordinary one. The exit code is 0 if the GPU does the first
+ * one, and 3 if the CPU must. */
 #include "jobs.h"
 #include "model.h"
 #include <pthread.h>
@@ -289,9 +290,12 @@ static int wide(void)
 			a[i + p * SIZE] = ldexp(number(UNIFORM), p % 2 ? LIFT : -LIFT);
 			b[p + i * SIZE] = ldexp(number(UNIFORM), p % 2 ? -LIFT : LIFT);
 		}
-	const struct gemm g = {.bytes = 8, .m = SIZE, .n = SIZE, .k = SIZE, .lda = SIZE, .ldb = SIZE, .ldc = SIZE, .alpha = 1, .beta = 0, .a = a, .b = b, .c = c};
+	struct gemm g = {.bytes = 8, .m = SIZE, .n = SIZE, .k = SIZE, .lda = SIZE, .ldb = SIZE, .ldc = SIZE, .alpha = 1, .beta = 0, .a = a, .b = b, .c = c};
 	const size_t done = gemm_wanted(&g) ? gemm_run(&g) : SIZE + 1;
-	printf("%zu of %d columns on the GPU\n", done, SIZE);
+	g.b = a;
+	for (size_t i = 0; i < SIZE * SIZE; i++)
+		a[i] = number(UNIFORM);
+	printf("%zu of %d columns on the GPU, and %zu of an ordinary product\n", done, SIZE, gemm_wanted(&g) ? gemm_run(&g) : 0);
 	return done == SIZE ? 0 : done == 0 ? 3 : 1;
 }
 

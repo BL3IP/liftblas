@@ -4,6 +4,7 @@
  * FAULT_SLOW=n waits n ms in each submission, FAULT_LOADS=1 uses the dynamic loader there, as a driver may that loads a part of itself late.
  * FAULT_DISCRETE=1 calls it a graphics card, FAULT_NO_IMPORT=1 refuses all imports, FAULT_WRONG=n makes one number of each result wrong as
  * soon as the library has n buffers that the CPU can read: 1 meets the first product of all, 2 the first one of DGEMM.
+ * FAULT_CONSTANT="ID OLD NEW" is a compiler with a mistake: shaders whose constant ID is OLD get NEW.
  * It is built as libvulkan.so.1 and found through LD_LIBRARY_PATH, so the library under test needs no code for this. */
 #include <dlfcn.h>
 #include <stdatomic.h>
@@ -43,7 +44,6 @@ static int due(const char *function) { return !strcmp(function, target) && (atom
 	X(vkCreateDevice, (VkPhysicalDevice a, const VkDeviceCreateInfo *b, const VkAllocationCallbacks *c, VkDevice *d), (a, b, c, d)) \
 	X(vkCreateShaderModule, (VkDevice a, const VkShaderModuleCreateInfo *b, const VkAllocationCallbacks *c, VkShaderModule *d), (a, b, c, d)) \
 	X(vkCreatePipelineLayout, (VkDevice a, const VkPipelineLayoutCreateInfo *b, const VkAllocationCallbacks *c, VkPipelineLayout *d), (a, b, c, d)) \
-	X(vkCreateComputePipelines, (VkDevice a, VkPipelineCache b, uint32_t c, const VkComputePipelineCreateInfo *d, const VkAllocationCallbacks *e, VkPipeline *f), (a, b, c, d, e, f)) \
 	X(vkCreateCommandPool, (VkDevice a, const VkCommandPoolCreateInfo *b, const VkAllocationCallbacks *c, VkCommandPool *d), (a, b, c, d)) \
 	X(vkAllocateCommandBuffers, (VkDevice a, const VkCommandBufferAllocateInfo *b, VkCommandBuffer *c), (a, b, c)) \
 	X(vkCreateFence, (VkDevice a, const VkFenceCreateInfo *b, const VkAllocationCallbacks *c, VkFence *d), (a, b, c, d)) \
@@ -58,6 +58,7 @@ static int due(const char *function) { return !strcmp(function, target) && (atom
 FUNCTIONS(WRAP)
 
 static PFN_vkAllocateMemory real_vkAllocateMemory;
+static PFN_vkCreateComputePipelines real_vkCreateComputePipelines;
 static PFN_vkFreeMemory real_vkFreeMemory;
 static PFN_vkGetPhysicalDeviceProperties2 real_vkGetPhysicalDeviceProperties2;
 static PFN_vkWaitForFences real_vkWaitForFences;
@@ -80,6 +81,22 @@ static VkResult VKAPI_CALL wrap_vkAllocateMemory(VkDevice device, const VkMemory
 			break;
 		}
 	return r;
+}
+
+/* The library makes one pipeline at a time, and all its constants have 32 bits and are in the order of their numbers. */
+static VkResult VKAPI_CALL wrap_vkCreateComputePipelines(VkDevice device, VkPipelineCache cache, uint32_t count, const VkComputePipelineCreateInfo *info,
+                                                         const VkAllocationCallbacks *a, VkPipeline *pipelines)
+{
+	unsigned id, from, to;
+	uint32_t values[32];
+	VkSpecializationInfo constants = *info->stage.pSpecializationInfo;
+	VkComputePipelineCreateInfo changed = *info;
+	const char *mistake = getenv("FAULT_CONSTANT");
+	memcpy(values, constants.pData, constants.dataSize);
+	if (mistake && sscanf(mistake, "%u %u %u", &id, &from, &to) == 3 && id < constants.mapEntryCount && values[id] == from)
+		values[id] = to;
+	constants.pData = values, changed.stage.pSpecializationInfo = &constants;
+	return due("vkCreateComputePipelines") ? result : real_vkCreateComputePipelines(device, cache, count, &changed, a, pipelines);
 }
 
 static void VKAPI_CALL wrap_vkFreeMemory(VkDevice device, VkDeviceMemory memory, const VkAllocationCallbacks *a)
@@ -172,6 +189,7 @@ static PFN_vkVoidFunction wrapped(const char *name, PFN_vkVoidFunction real)
 #define PICK(f, parameters, arguments) if (!strcmp(name, #f)) { real_##f = (PFN_##f)real; return (PFN_vkVoidFunction)wrap_##f; }
 	FUNCTIONS(PICK)
 	PICK(vkAllocateMemory, , )
+	PICK(vkCreateComputePipelines, , )
 	PICK(vkFreeMemory, , )
 	PICK(vkMapMemory, , )
 	PICK(vkWaitForFences, , )

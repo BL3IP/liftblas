@@ -127,6 +127,8 @@ The GPU has no FP64, but its matrix units multiply 8-bit integers without any er
 
 Products that go to the CPU for other reasons than their size: NaN or infinity in A or B, a result that may overflow, rows or columns with only subnormal numbers, k above 66051, m + n above 65535 (the M5 Max does not start more groups of threads at once), an alpha that is not finite, a rounding mode other than to nearest, and numbers of very different size where the promise would need more than 28 moduli.
 
+**A check before the first use:** each number of moduli has shaders of its own, and k above 6144 has others again. A driver could translate one of them wrong and all others right. So before such a set of shaders works for a program the first time, it does a small product of which every bit is known. If one bit is wrong, the CPU does all DGEMM products of this program from then on.
+
 The idea to build an exact product from small integers is that of the Ozaki scheme. [Schwarz and others](https://arxiv.org/abs/2511.13778) and [Brower and others](https://arxiv.org/abs/2611.19008) show how to keep a promise for each entry with it. LiftBLAS uses remainders instead of slices.
 
 ## What programs can use it
@@ -180,7 +182,7 @@ Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2,
 
 - Any GPU with matrix units other than the M5 Max. The CI has none.
 - Injected faults, a lost device, a timeout, and forks and exits during a job on a real GPU: only on a software driver, see above.
-- A GPU that computes wrong only now and then. The self test at the start finds a broken driver, not a rare error later.
+- A GPU that computes wrong only now and then. The known products at the start and before the first use of each set of shaders find a broken driver, not a rare error later.
 - Two programs that use the GPU for large products at the same time, and long runs of hours.
 - Sleep and wake-up of the computer during a product.
 - Sizes beyond 2^31 with 64-bit integers. LiftBLAS recognises libraries with 64-bit integers under the plain names only by their file name. With one that it does not know, such a product could be wrong.

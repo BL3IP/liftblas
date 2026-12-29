@@ -133,6 +133,10 @@ grep -q "wrong result in the self test" "$out/wrong" && [ "$(gpu_products "$out/
 if [ $precision = double ]; then
 	faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 FAULT_WRONG=2 $programs/compare 7 > "$out/wrong" 2>&1; result $? "a GPU that computes only DGEMM wrong: all results are right"
 	set -- $(gpu_products "$out/wrong"); grep -q "wrong result in the self test for FP64" "$out/wrong" && [ "$1" = 0 ]; result $? "DGEMM stays on the CPU"
+	# The shader that splits numbers of more than 96 bits, which only the product with 26 planes uses, loses the highest ones.
+	faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 LIFTBLAS_MAX_MEMORY=1024 FAULT_CONSTANT="6 7 6" $inner/steps wide > "$out/wrong" 2>&1
+	[ $? = 3 ] && grep -q "with 26 planes, DGEMM stays" "$out/wrong" && grep -q "and 0 of an ordinary product" "$out/wrong"
+	result $? "a GPU that translates one shader wrong: DGEMM stays on the CPU from then on"
 fi
 faulty LIFTBLAS=force LIFTBLAS_VERBOSE=1 LIFTBLAS_MAX_MEMORY=1024 FAULT_NO_IMPORT=1 $programs/compare 8 > "$out/copy" 2>&1; result $? "a GPU that cannot see the memory of the program: A and B are copied"
 set -- $(gpu_products "$out/copy"); [ "${1:-0}" -gt 0 ] && [ "${2:-99}" -le $returned ]; result $? "${1:-0} products with copies on the GPU"
