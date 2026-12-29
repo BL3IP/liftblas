@@ -40,9 +40,9 @@ jobs:
       - name: package
         run: |
           mkdir -p ~/rpmbuild/SOURCES
-          tar czf ~/rpmbuild/SOURCES/liftblas-0.1.0.tar.gz --exclude=./build --exclude=./.git --transform 's,^\.,liftblas-0.1.0,' .
+          tar czf ~/rpmbuild/SOURCES/liftblas-0.2.0.tar.gz --exclude=./build --exclude=./.git --transform 's,^\.,liftblas-0.2.0,' .
           rpmbuild -bb packaging/liftblas.spec
-          dnf install -y ~/rpmbuild/RPMS/*/liftblas-0.1.0*.rpm
+          dnf install -y ~/rpmbuild/RPMS/*/liftblas-0.2.0*.rpm
           liftblas true
           dnf remove -y liftblas
           test -z "$(find /usr -name '*liftblas*')"

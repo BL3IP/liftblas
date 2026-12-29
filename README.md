@@ -6,20 +6,47 @@ It was made for the Apple M5 Max under Linux, where the GPU has matrix units tha
 
 ## Results
 
-One computer: Apple MacBook Pro (14-inch, M5 Max, 2026), kernel 7.4.0-m5dev-scaler, Vulkan driver from mesa-aurora 27.0.0, FP32 only. Fans under kernel control and already near 7800 rpm. Whole calls with everything included, median of 9 turns, CPU and GPU alternating:
+One computer: Apple MacBook Pro (14-inch, M5 Max, 2026), kernel 7.4.0-m5dev-scaler, Vulkan driver from mesa-aurora 27.0.0. Fans under kernel control. "Fedora's" is OpenBLAS 0.3.34 as Fedora ships it, which is what people have. "Patched" is the same version with patches that are not in a release. It uses the CPU of the M5 better and **is the fairer measure of the GPU**.
 
-| Product | Fedora's OpenBLAS 0.3.34, ms | patched OpenBLAS, ms | GPU, ms | faster than Fedora's | faster than patched |
+**How the tables were taken:** whole calls with everything included, median of 9 turns, CPU and GPU alternating, matrices with normally distributed random numbers. Large and small shapes were measured in mixed order, because the GPU gets slower while it warms up. So every GPU call here comes right after a product on the CPU.
+
+**DGEMM**
+
+| Product | Fedora's, ms | patched, ms | GPU, ms | faster than Fedora's | faster than patched |
 |---|---|---|---|---|---|
-| 1536 x 1536 | 5.2 | 2.8 | 1.4 to 1.5 | 3.4 times | 2.1 times |
-| 2048 x 2048 | 12.3 | 6.6 | 2.3 to 2.7 | 4.6 times | 2.8 times |
-| 4096 x 4096 | 97.2 | 51.8 | 11.9 to 12.2 | 8.0 times | 4.3 times |
-| 8192 x 8192 | 854.2 | 400.5 | 82.7 to 83.0 | 10.3 times | 4.8 times |
+| 1024 x 1024 | TODO | TODO | TODO | TODO | TODO |
+| 2048 x 2048 | TODO | TODO | TODO | TODO | TODO |
+| 4096 x 4096 | TODO | TODO | TODO | TODO | TODO |
+| 8192 x 8192 | TODO | TODO | TODO | TODO | TODO |
 
-**Fedora's OpenBLAS is what people have. The patched one is the fairer measure of the GPU**: it uses the CPU of the M5 better, but its patches are not in a release. The highest rate was 13.3 TFLOPS, at 8192.
+**SGEMM**
 
-With the built-in numbers the GPU gets square products from 1536 on, and flat ones such as 4096 x 4096 x 256. Among the measured shapes, 1024 and below stay on the CPU. Every measured shape that goes to the GPU was at least 1.1 times faster there, against both libraries. Small sizes vary: at 1024 the GPU reached between 2.6 and 4.6 TFLOPS in three runs.
+| Product | Fedora's, ms | patched, ms | GPU, ms | faster than Fedora's | faster than patched |
+|---|---|---|---|---|---|
+| 1536 x 1536 | TODO | TODO | TODO | TODO | TODO |
+| 2048 x 2048 | TODO | TODO | TODO | TODO | TODO |
+| 4096 x 4096 | TODO | TODO | TODO | TODO | TODO |
+| 8192 x 8192 | TODO | TODO | TODO | TODO | TODO |
 
-The same in a NumPy program (`a @ b`, Fedora's BLAS, one run each):
+**What goes to the GPU with the built-in numbers for the M5 Max:** square products of ordinary numbers from 1040 on in DGEMM, and from 1029 on in SGEMM, and flat ones such as 4096 x 4096 x 256. In DGEMM the GPU was faster than the patched library at 768 and 1024 too, but these stay on the CPU, for two reasons:
+
+- With CPU cores that OpenBLAS does not use by default, the CPU reached 1.15 TFLOPS in DGEMM. The GPU has to beat that, not the 0.7 to 0.8 of the tables.
+- **After a break the GPU is slower.** At 1024 a call took 2.5 to 3.6 ms after a break of 8 to 200 ms, against 1.1 ms after a break of 1 ms. The numbers therefore contain a safety margin of 1.5, so that a program that multiplies only now and then does not lose. Not far above 1040 such a call can still be slower than 1.15 TFLOPS.
+
+`liftblas-calibrate` replaces these numbers by those of your own CPU library, with a margin of 1.1 or more. DGEMM products of 768 x 768 can then go to the GPU.
+
+**Two rates for one size:** at 2048, DGEMM on the GPU reaches TODO TFLOPS when one product follows the other, and TODO after a product on the CPU. After breaks of 8 to 200 ms it was 2.3 to 3.2 TFLOPS. The measurements after breaks come from a test build, their output is not in `results/`.
+
+**Long runs:** these rates hold for a few seconds. Then the GPU gets slower. In SGEMM its clock was seen to fall from 1620 to about 1300 MHz (that output is not in `results/`). The cause is open: a limit of power, or heat. The same product again and again for 60 seconds, power of the whole computer in the last 20 seconds:
+
+| Product | on | first 5 s, TFLOPS | last 20 s, TFLOPS | W | GFLOPS per watt |
+|---|---|---|---|---|---|
+| DGEMM 4096 x 4096 | GPU | TODO | TODO | TODO | TODO |
+| DGEMM 8192 x 8192 | GPU | TODO | TODO | TODO | TODO |
+| DGEMM 4096 x 4096 | CPU, patched | TODO | TODO | TODO | TODO |
+| SGEMM 8192 x 8192 | GPU | TODO | TODO | TODO | TODO |
+
+The same in a NumPy program (`a @ b` with FP32, Fedora's BLAS, one run each, with version 0.1):
 
 | Products | without LiftBLAS | with LiftBLAS |
 |---|---|---|
@@ -30,77 +57,17 @@ The same in a NumPy program (`a @ b`, Fedora's BLAS, one run each):
 
 <details><summary>All shapes against Fedora's OpenBLAS</summary>
 
-model: Apple MacBook Pro (14-inch, M5 Max, 2026)  
-kernel: 7.4.0-m5dev-scaler  
-driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64  
-CPU library: openblas-openmp-0.3.34-1.fc45.aarch64, sha256 60bf5e9c5c9dfc98  
-LiftBLAS: 4e751d7  
-
-| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
-|---|---|---|---|---|---|---|
-| 256 x 256 x 256 | 0.06 | 0.24 | 0.53 | 0.14 | 0.26 | CPU |
-| 512 x 512 x 512 | 0.28 | 0.19 | 0.94 | 1.42 | 1.51 | CPU |
-| 768 x 768 x 768 | 0.70 | 0.31 | 1.29 | 2.95 | 2.28 | CPU |
-| 1024 x 1024 x 1024 | 1.82 | 0.82 | 1.18 | 2.63 | 2.23 | CPU |
-| 1536 x 1536 x 1536 | 5.21 | 1.52 | 1.39 | 4.78 | 3.44 | GPU |
-| 2048 x 2048 x 2048 | 12.26 | 2.69 | 1.40 | 6.39 | 4.56 | GPU |
-| 3000 x 3000 x 3000 | 38.85 | 5.65 | 1.39 | 9.56 | 6.88 | GPU |
-| 4096 x 4096 x 4096 | 97.25 | 12.21 | 1.41 | 11.26 | 7.97 | GPU |
-| 6000 x 6000 x 6000 | 298.22 | 34.48 | 1.45 | 12.53 | 8.65 | GPU |
-| 8192 x 8192 x 8192 | 854.18 | 83.01 | 1.29 | 13.24 | 10.29 | GPU |
-| 4096 x 4096 x 128 | 9.21 | 1.95 | 0.47 | 2.21 | 4.73 | CPU |
-| 4096 x 4096 x 256 | 17.30 | 2.38 | 0.50 | 3.61 | 7.27 | GPU |
-| 4096 x 4096 x 512 | 29.79 | 3.04 | 0.58 | 5.65 | 9.80 | GPU |
-| 8192 x 8192 x 256 | 54.58 | 5.88 | 0.63 | 5.84 | 9.28 | GPU |
-| 4096 x 128 x 4096 | 9.18 | 1.81 | 0.47 | 2.37 | 5.06 | CPU |
-| 4096 x 256 x 4096 | 78.50 | 3.10 | 0.11 | 2.77 | 25.33 | GPU |
-| 4096 x 512 x 4096 | 37.44 | 2.99 | 0.46 | 5.74 | 12.51 | GPU |
-| 128 x 4096 x 4096 | 8.91 | 1.89 | 0.48 | 2.28 | 4.72 | CPU |
-| 256 x 4096 x 4096 | 15.02 | 1.99 | 0.57 | 4.31 | 7.54 | GPU |
-| 512 x 4096 x 4096 | 32.42 | 2.98 | 0.53 | 5.77 | 10.88 | GPU |
-| 16384 x 512 x 512 | 15.04 | 2.08 | 0.57 | 4.13 | 7.24 | GPU |
-| 512 x 512 x 16384 | 18.04 | 3.29 | 0.48 | 2.61 | 5.48 | GPU |
-
-The CPU time of 4096 x 256 x 4096 is far off its neighbours. Do not take the factor of that line for a gain of the GPU.
+TODO table.sh results/m5max-fedora.txt
 
 </details>
 
 <details><summary>All shapes against the patched OpenBLAS</summary>
 
-model: Apple MacBook Pro (14-inch, M5 Max, 2026)  
-kernel: 7.4.0-m5dev-scaler  
-driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64  
-CPU library: OpenBLAS 0.3.34 with patches that are not in a release, sha256 ee2a88d7d078e16e  
-LiftBLAS: 4e751d7  
-
-| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
-|---|---|---|---|---|---|---|
-| 256 x 256 x 256 | 0.02 | 0.23 | 1.48 | 0.14 | 0.10 | CPU |
-| 512 x 512 x 512 | 0.13 | 0.18 | 2.11 | 1.50 | 0.71 | CPU |
-| 768 x 768 x 768 | 0.34 | 0.32 | 2.69 | 2.86 | 1.06 | CPU |
-| 1024 x 1024 x 1024 | 0.78 | 0.47 | 2.75 | 4.60 | 1.67 | CPU |
-| 1536 x 1536 x 1536 | 2.81 | 1.35 | 2.58 | 5.37 | 2.08 | GPU |
-| 2048 x 2048 x 2048 | 6.60 | 2.33 | 2.60 | 7.38 | 2.84 | GPU |
-| 3000 x 3000 x 3000 | 21.13 | 5.53 | 2.56 | 9.77 | 3.82 | GPU |
-| 4096 x 4096 x 4096 | 51.82 | 11.90 | 2.65 | 11.55 | 4.35 | GPU |
-| 6000 x 6000 x 6000 | 163.42 | 34.06 | 2.64 | 12.68 | 4.80 | GPU |
-| 8192 x 8192 x 8192 | 400.45 | 82.75 | 2.75 | 13.29 | 4.84 | GPU |
-| 4096 x 4096 x 128 | 1.69 | 1.54 | 2.54 | 2.79 | 1.10 | CPU |
-| 4096 x 4096 x 256 | 3.19 | 1.87 | 2.69 | 4.59 | 1.70 | GPU |
-| 4096 x 4096 x 512 | 6.02 | 2.51 | 2.85 | 6.83 | 2.39 | GPU |
-| 8192 x 8192 x 256 | 12.49 | 5.40 | 2.75 | 6.36 | 2.31 | GPU |
-| 4096 x 128 x 4096 | 1.85 | 1.35 | 2.33 | 3.18 | 1.37 | CPU |
-| 4096 x 256 x 4096 | 3.39 | 1.62 | 2.54 | 5.30 | 2.09 | GPU |
-| 4096 x 512 x 4096 | 6.52 | 2.42 | 2.63 | 7.10 | 2.70 | GPU |
-| 128 x 4096 x 4096 | 1.91 | 1.38 | 2.25 | 3.12 | 1.39 | CPU |
-| 256 x 4096 x 4096 | 3.40 | 1.73 | 2.53 | 4.97 | 1.96 | GPU |
-| 512 x 4096 x 4096 | 6.63 | 2.50 | 2.59 | 6.88 | 2.65 | GPU |
-| 16384 x 512 x 512 | 3.36 | 1.62 | 2.56 | 5.29 | 2.07 | GPU |
-| 512 x 512 x 16384 | 4.54 | 2.21 | 1.89 | 3.88 | 2.05 | GPU |
+TODO table.sh results/m5max-patched.txt
 
 </details>
 
-The raw files are in `results/`, made by `tools/measure.sh`, `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns them into the long tables. They were measured with commit 4e751d7. Later changes concern the start in programs with several threads, and tests. One of them is in the way of every product on the GPU: the lock is now taken with a time limit; its effect on speed was not measured.
+The raw files are in `results/`, made by `tools/measure.sh`, `tools/steady.c` (`make build/steady`), `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns those of `measure.sh` into the long tables. All but the NumPy times were measured with commit TODO.
 
 ## Use
 
@@ -111,11 +78,13 @@ liftblas python3 my_program.py            # this program uses the GPU
 LIFTBLAS_VERBOSE=1 liftblas python3 my_program.py   # and says how many products went there
 ```
 
-**Calibrate with the BLAS library that your programs use.** Without an option, `liftblas-calibrate` takes the first of FlexiBLAS, OpenBLAS and libblas that it finds. `liftblas-calibrate -l /path/to/library.so` takes another one. A slower CPU library gives more products to the GPU. If you change the library, calibrate again. For the M5 Max there are built-in numbers. They come from a patched OpenBLAS 0.3.34 that is not in a release, the fastest CPU library that was measured. So with another library, Fedora's own OpenBLAS for example, they leave products on the CPU that the GPU would win, until `liftblas-calibrate` fits them to yours.
+**Calibrate with the BLAS library that your programs use.** Without an option, `liftblas-calibrate` takes the first of FlexiBLAS, OpenBLAS and libblas that it finds. `liftblas-calibrate -l /path/to/library.so` takes another one. A slower CPU library gives more products to the GPU. If you change the library, calibrate again. For the M5 Max there are built-in numbers. They come from the fastest CPU library that was measured, see "Results". So with another library, Fedora's own OpenBLAS for example, they leave products on the CPU that the GPU would win, until `liftblas-calibrate` fits them to yours.
 
 To build it you need a C compiler, make, glslang and the Vulkan headers. The tests also need the development package of a BLAS (`openblas-devel` on Fedora, `libopenblas-dev` on Debian and Ubuntu). You need a Vulkan 1.3 driver with FP32 cooperative matrices to win anything. Without one, everything stays on the CPU. DGEMM also needs matrices of 8-bit integers without a sign and with 32-bit sums, 8 x 8 x 8 or 16 x 16 x 16.
 
 Installing changes nothing for programs that are started without `liftblas`. `sudo make uninstall` removes the three installed files, and `rm -r ~/.cache/liftblas` the profile.
+
+**From version 0.1:** a profile that `liftblas-calibrate` 0.1 wrote has no numbers for DGEMM, so DGEMM stays on the CPU. Calibrate again.
 
 **Fedora package:** put a source archive into `~/rpmbuild/SOURCES` and run `rpmbuild -bb packaging/liftblas.spec`. The CI file shows the exact commands.
 
@@ -140,7 +109,7 @@ Starting Vulkan takes longer than many products. So the first products stay on t
 
 1. A and B are made visible to the GPU without a copy, if the driver allows it. If not, for example for a file that is mapped read-only, they are copied.
 2. One shader packs op(A) and op(B) into panels in GPU memory. It covers all transposes, both storage orders and all leading dimensions.
-3. A second shader multiplies the panels with the matrix units. Work is submitted in pieces of about 10 ms, because the desktop uses the same GPU. On the M5 Max, 3 of 663 pieces took 11 to 16 ms by the GPU's own clock, all others 11 ms or less. That came from a test build whose output is not in `results/`. In the runs of the tables the CPU timed the longest piece at 12.6 to 23.9 ms.
+3. A second shader multiplies the panels with the matrix units. Work is submitted in pieces of about 10 ms, because the desktop uses the same GPU. On the M5 Max, 3 of 663 pieces took 11 to 16 ms by the GPU's own clock, all others 11 ms or less. That came from a test build whose output is not in `results/`. In the runs of the tables the CPU timed the longest piece at TODO ms.
 4. The result lands in memory of LiftBLAS. When all of it is there, CPU threads compute C = beta C + alpha T.
 
 **The GPU never writes into memory of the program.** After any failure (no memory, lost device, timeout) C is unchanged and the CPU does the product. If the result does not fit into the memory limit, C is written in blocks of whole columns, each one after its part is complete. The CPU then does only the columns that are left.
@@ -183,7 +152,7 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same names.
 - **Subnormal numbers.** DGEMM keeps them. In SGEMM the M5 GPU treats numbers in A and B below 1.18e-38 as 0, and so it does with results of the product below that. OpenBLAS keeps them. Example: 1e-40 times 1e10 is 1e-30 on the CPU and 0 on the GPU. So the error of one product is below 1.18e-38 times the other factor, which matters only if that factor is huge. Subnormal numbers in C stay with beta = 1. A result of 0 in SGEMM can have the other sign (-0 instead of 0) if alpha is negative.
 - **NaN, Inf, overflow.** The tests find them in the same places as with OpenBLAS. alpha is applied to the finished sum, so a sum that overflows stays Inf even if alpha is small. OpenBLAS did the same in the test.
 - **Cost for products that stay on the CPU.** No difference was found: 200 NumPy products of 1024 x 1024 took 0.520 s without LiftBLAS, 0.525 s with it switched off, and 0.514 s with it (medians of 9 alternating turns, single turns between 0.50 and 0.64 s). An earlier series, not in `results/`, gave 0.420, 0.429 and 0.432 s. So a cost of up to about 3 % cannot be ruled out.
-- **Power.** Not measured.
+- **Power.** Measured for DGEMM at 4096 x 4096 on both, see "Long runs". For other sizes and for SGEMM there is no comparison with the CPU.
 - **Overlap.** BLAS forbids that C overlaps A or B. A program that does it anyway gets a wrong result from every library, and possibly a different wrong one from this library, above all when the CPU takes over in the middle.
 - **Threads.** Products of several threads run on the GPU one after the other. A thread waits for its turn, even if the CPU would have been faster than waiting. After `LIFTBLAS_TIMEOUT` it takes the CPU.
 - **Names.** The library exports 16 names of BLAS functions. A program that looks for one of them with `dlsym(RTLD_DEFAULT, ...)` finds it, even if no BLAS has it. Calling it then ends the program with a message.

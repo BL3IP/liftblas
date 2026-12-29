@@ -4,7 +4,7 @@
 library=${LIFTBLAS_LIBRARY:-@PRIVATE@/libliftblas.so}
 if [ $# -eq 0 ] || [ "$1" = --help ]; then
 	echo "usage: [LIFTBLAS=auto|force|off] [LIFTBLAS_VERBOSE=1] liftblas COMMAND [ARGUMENTS]"
-	echo "Large FP32 matrix products of COMMAND run on the GPU. Measure this computer first: liftblas-calibrate"
+	echo "Large FP32 and FP64 matrix products of COMMAND run on the GPU. Measure this computer first: liftblas-calibrate"
 	exit 2
 fi
 if [ ! -r "$library" ]; then
