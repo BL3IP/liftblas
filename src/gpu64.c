@@ -79,8 +79,6 @@ static struct layout make_layout(const struct product *q, uint32_t planes)
 	const size_t limit = memory_left() > taken ? memory_left() - taken : 0;
 	struct layout best = {0};
 	double best_cost = INFINITY;
-	if (q->depth > MOST_LENGTH || q->a.rows + q->b.rows > device.most_groups)
-		return best;
 	for (size_t height = rows; height; height = height > high ? round_up(height / 2, high) : 0)
 		for (size_t part = least(columns, MOST_COLUMNS / wide * wide); part; part = part > LEAST_COLUMNS ? round_up(part / 2, wide) : 0) {
 			struct layout l = {.shape = s, .planes = planes, .high = high, .wide = wide, .depth = depth, .units = depth / unit, .rows = height, .part = part};
@@ -402,6 +400,16 @@ static bool ready(void)
 	return state != BAD;
 }
 
-/* The rule may ask for all planes there are. */
-static bool fits(const struct product *q) { return ready() && make_layout(q, variants[VARIANTS - 1].planes).rows; }
+static bool fits(const struct product *q)
+{
+	if (!ready())
+		return false;
+	/* so that no dispatch has more workgroups than the device takes, and that the sums stay below 2^32 */
+	if (q->a.rows + q->b.rows > device.most_groups || q->depth > MOST_LENGTH)
+		return say(2, "%zu x %zu x %zu is too long: DGEMM on this GPU takes m + n up to %u and k up to %d", q->a.rows, q->b.rows, q->depth,
+		           device.most_groups, MOST_LENGTH), false;
+	if (!make_layout(q, variants[VARIANTS - 1].planes).rows) /* the rule may ask for all planes there are */
+		return say(2, "%zu x %zu x %zu does not fit into LIFTBLAS_MAX_MEMORY", q->a.rows, q->b.rows, q->depth), false;
+	return true;
+}
 bool gpu64_begin(struct product *q) { return jobs_begin(q, fits); }

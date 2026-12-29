@@ -94,10 +94,16 @@ static size_t run_double(struct finish *f, const struct product *q)
 {
 	const struct gemm *g = f->g;
 	const uint32_t most = config()->mode == MODE_FORCE ? MOST_PLANES : profile_planes(&profile()->twice, (double)g->m, (double)g->n, (double)g->k);
+	if (!most)
+		return say(2, "DGEMM does not pay with this profile, or the profile has no numbers for it: see liftblas-calibrate"), 0;
 	const struct facts *facts = gpu64_scan(q);
-	const uint32_t planes = facts ? rule_planes(facts, g->m, g->n, g->k, most, gpu64_scales()) : 0;
-	say(2, planes ? "%u planes" : "NaN, infinity or numbers of very different size: the CPU is better for them", planes);
-	return planes ? gpu64_multiply(q, planes, finish_exact, f) : 0;
+	if (!facts)
+		return say(2, "the GPU did not finish its look at A and B"), 0;
+	const uint32_t planes = rule_planes(facts, g->m, g->n, g->k, most, gpu64_scales());
+	if (!planes)
+		return say(2, "NaN, infinity, a possible overflow, or numbers of so different size that %u planes are not enough", most), 0;
+	say(2, "%u planes", planes);
+	return gpu64_multiply(q, planes, finish_exact, f);
 }
 
 struct gemm gemm_columns(const struct gemm *g, size_t first, size_t count)

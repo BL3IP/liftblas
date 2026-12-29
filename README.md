@@ -91,7 +91,7 @@ Installing changes nothing for programs that are started without `liftblas`. `su
 | Variable | Meaning |
 |---|---|
 | `LIFTBLAS` | `auto` (default), `off`, or `force`: every valid product goes to the GPU, for tests |
-| `LIFTBLAS_VERBOSE` | `1`: a summary at the end and the reason if the GPU is not used. `2`: also one line per product. Default: silent |
+| `LIFTBLAS_VERBOSE` | `1`: a summary at the end and the reason if the GPU is not used. `2`: also one line per product, and why DGEMM did not do one of them on the GPU. Default: silent |
 | `LIFTBLAS_MIN_SIZE` | products with a cube root of m n k below this stay on the CPU |
 | `LIFTBLAS_MAX_MEMORY` | GPU memory that this library may own, in MiB, default 1024, copies of A and B included. A and B that the GPU reads in place do not count. It keeps the working memory until the program ends |
 | `LIFTBLAS_TIMEOUT` | longest wait in ms for one job, and for the product of another thread, default 10000 |
@@ -125,7 +125,7 @@ The GPU has no FP64, but its matrix units multiply 8-bit integers without any er
 
 **The promise:** no entry of A B is further from the exact result than 2.000001 x 2^-53 times the same entry of |A| |B|, plus half of the smallest subnormal number if the result is subnormal. That does not depend on k. The usual bound for a CPU library is about k x 2^-53 times |A| |B|. After that comes C = beta C + alpha A B on the CPU, with its usual roundings.
 
-Products that go to the CPU for other reasons than their size: NaN or infinity in A or B, a result that may overflow, rows or columns with only subnormal numbers, k above 66051, an alpha that is not finite, a rounding mode other than to nearest, and numbers of very different size where the promise would need more than 28 moduli.
+Products that go to the CPU for other reasons than their size: NaN or infinity in A or B, a result that may overflow, rows or columns with only subnormal numbers, k above 66051, m + n above 65535 (the M5 Max does not start more groups of threads at once), an alpha that is not finite, a rounding mode other than to nearest, and numbers of very different size where the promise would need more than 28 moduli.
 
 The idea to build an exact product from small integers is that of the Ozaki scheme. [Schwarz and others](https://arxiv.org/abs/2511.13778) and [Brower and others](https://arxiv.org/abs/2611.19008) show how to keep a promise for each entry with it. LiftBLAS uses remainders instead of slices.
 
