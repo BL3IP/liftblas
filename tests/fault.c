@@ -47,9 +47,10 @@ static int limited(const struct exact *list, int count)
 	void (*arm)(const char *, int, int) = (void (*)(const char *, int, int))dlsym(loader, "fault_arm");
 	int (*calls)(void) = (int (*)(void))dlsym(loader, "fault_calls");
 	size_t (*peak)(void) = (size_t (*)(void))dlsym(loader, "fault_peak");
-	/* The first leaves a large A behind, the second needs a large B: together they are more than the limit. */
-	const struct exact tall = exact_new(512, 64, 128), flat = exact_new(32, 2000, 100);
-	int bad = !exact_run(&tall, 0) + !exact_run(&flat, 0);
+	/* Each leaves something large behind, and with that the next one is more than the limit: a large A, a large B, and for DGEMM the
+	 * facts about 9000 rows and columns before a product that needs several blocks. */
+	const struct exact tall = exact_new(512, 64, 128), flat = exact_new(32, 2000, 100), thin = exact_new(8, 9000, 40);
+	int bad = !exact_run(&tall, 0) + !exact_run(&flat, 0) + !exact_run(&thin, 0) + !exact_run(&list[1], 0);
 	arm("vkGetMemoryHostPointerPropertiesEXT", 0, -1000072003);
 	for (int i = 0; i < count; i++)
 		bad += !exact_run(&list[i], false);

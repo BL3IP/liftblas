@@ -50,6 +50,9 @@ static size_t bytes_segments(const struct product *q) { return (q->a.rows + q->b
 static size_t scales_at(void) { return 4096; }
 static size_t facts_at(const struct product *q) { return scales_at() + round_up((q->a.rows + q->b.rows) * 4, 256); }
 static size_t bytes_tables(const struct product *q) { return facts_at(q) + (q->a.rows + q->b.rows) * sizeof(struct facts); }
+/* The tables of an earlier product may be larger than that by so much, and are kept. The layout counts with it, whether they are or not:
+ * where a product is done must not depend on the ones before it. */
+static size_t spare_tables(void) { return config()->max_memory / 128; }
 
 /* Takes the shape of a block, says how many numbers must be split again for it, or that it does not fit. */
 static double try_layout(struct layout *l, const struct product *q, size_t rows, size_t columns, size_t limit)
@@ -72,7 +75,8 @@ static struct layout make_layout(const struct product *q, uint32_t planes)
 	const uint32_t d = device.exact;
 	const size_t high = s->ra * s->wa * d, wide = s->rb * s->wb * d, unit = 16 * device.subgroup / d;
 	const size_t rows = round_up(q->a.rows, high), columns = round_up(q->b.rows, wide), depth = round_up(q->depth, unit * UNITS);
-	const size_t taken = bytes_tables(q) + bytes_segments(q) + WORK_BUFFERS * RESERVE, limit = memory_left() > taken ? memory_left() - taken : 0;
+	const size_t taken = bytes_tables(q) + spare_tables() + bytes_segments(q) + WORK_BUFFERS * RESERVE;
+	const size_t limit = memory_left() > taken ? memory_left() - taken : 0;
 	struct layout best = {0};
 	double best_cost = INFINITY;
 	if (q->depth > MOST_LENGTH || q->a.rows + q->b.rows > device.most_groups)
@@ -157,6 +161,8 @@ static void fill_places(void)
 const struct facts *gpu64_scan(const struct product *q)
 {
 	const size_t lines = q->a.rows + q->b.rows, need[WORK_BUFFERS] = {[SEGMENTS] = bytes_segments(q), [TABLES] = bytes_tables(q)};
+	if (work[TABLES].size > need[TABLES] + spare_tables())
+		buffer_destroy(&device, &work[TABLES]);
 	if (!reserve(need))
 		return NULL;
 	fill_places();
@@ -276,8 +282,8 @@ size_t gpu64_multiply(const struct product *q, uint32_t planes, finish_function 
 	const struct layout l = make_layout(q, variants[v].planes);
 	struct chain c;
 	const size_t need[WORK_BUFFERS] = {[PACKED_A] = l.planes * plane_a(&l) + RESERVE, [PACKED_B] = l.planes * plane_b(&l) + RESERVE,
-		[DIGITS] = l.planes * plane_digits(&l) + RESERVE, [SEGMENTS] = work[SEGMENTS].size, [RESULT] = 2 * 8 * q->a.rows * l.columns + RESERVE,
-		[TABLES] = work[TABLES].size};
+		[DIGITS] = l.planes * plane_digits(&l) + RESERVE, [RESULT] = 2 * 8 * q->a.rows * l.columns + RESERVE,
+		[TABLES] = work[TABLES].size}; /* they hold the scales, but nobody needs the segments any more */
 	if (!l.rows || !find_chain(&c, &l, v, parts_a, parts_b) || !reserve(need))
 		return 0;
 	size_t taken = 0;
