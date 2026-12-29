@@ -196,13 +196,15 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same names.
 
 `make check` works on any Linux computer. `make check-gpu` needs the matrix units and fails if a product comes back to the CPU. The tests compare with the product in double precision over all options and random shapes, with NaN and Inf, and check that nothing outside C is written. They also cover threads, `fork()`, cancelled threads, products in the constructor of a library, calls while the program ends, and programs with a decimal comma.
 
+DGEMM has tests of its own: every step on the GPU against a model with integers, bit for bit; the accuracy rule on 594 difficult inputs against exact fractions; and the same bits with any number of threads and blocks. `tests/oracle.py` prints a checksum of all its results. With the seeds 1, 2 and 3 the M5 Max and lavapipe gave the same three.
+
 With a software driver such as lavapipe, 20 Vulkan functions fail on purpose, each one once at every place where it is called. `vkGetFenceStatus` and the query of the matrix shapes are not among them. **These injected faults, and forks and exits during a job, never run on a real GPU.** They abandon running jobs, which can stop the GPU (see above), and under macOS they are suspected of a kernel panic in the GPU driver. For the same reason the source does not compile for macOS.
 
 On the M5 Max these tests ran on the matrix units: all options and random shapes, wrong arguments, special numbers, eight threads, a fork before the first product, a normal end of the program, a library loaded by a thread, `LIFTBLAS=auto`, and NumPy. The injected faults, the risky process cases, and programs with 64-bit integers ran only with lavapipe.
 
 No test covers the message when a BLAS function is called that no loaded library has, the check that imported memory is coherent, and the rule that programs with raised rights ignore the variables and paths. The list of what is not tested at all follows below.
 
-Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2, but not for FP32. So the CI uses a test build that replaces the matrix instruction by ordinary shader code. The instruction itself is tested only on real hardware.
+Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2, but not for FP32. So the CI uses a test build that replaces the matrix instruction by ordinary shader code. It also makes fewer tries of the slow DGEMM tests (`SHORT=1`), because it has small computers. The instruction itself is tested only on real hardware.
 
 ## Not tested
 
