@@ -194,7 +194,7 @@ Lavapipe, the software driver of Mesa, has cooperative matrices since Mesa 26.2,
 
 - Any GPU with matrix units other than the M5 Max. The CI has none.
 - Injected faults, a lost device, a timeout, and forks and exits during a job on a real GPU: only on a software driver, see above.
-- A GPU that computes wrong only now and then. The known products at the start and before the first use of each set of shaders find a broken driver, not a rare error later. Nor do they find every wrong shader: of 23 mistakes that we put into the shaders of DGEMM on purpose they found 13 (that output is not in `results/`). `tests/steps.c` found all 23. It is a part of `tests/run.sh`: run that after an update of the driver if you want more certainty.
+- A GPU that computes wrong only now and then. The known products at the start and before the first use of each set of shaders find a broken driver, not a rare error later. Nor do they find every wrong shader: of 31 mistakes that were put into the shaders of DGEMM on purpose they found 28 (that output is not in `results/`). The tests of `tests/run.sh` found all 31: run them after an update of the driver if you want more certainty.
 - Two programs that use the GPU for large products at the same time, and long runs of hours.
 - Sleep and wake-up of the computer during a product.
 - Sizes beyond 2^31 with 64-bit integers. LiftBLAS recognises libraries with 64-bit integers under the plain names only by their file name. With one that it does not know, such a product could be wrong.
