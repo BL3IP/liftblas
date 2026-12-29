@@ -17,7 +17,8 @@ TESTS = compare process fault numbers errors worker load
 PRIVATE = $(LIBDIR)/liftblas
 
 all: build/libliftblas.so build/liftblas-calibrate
-tests: build/plain/libliftblas.so $(TESTS:%=build/%) build/fault_loader/libvulkan.so.1 build/loading build/plugin.so build/libwide.so build/libopenblas64_test.so
+TESTED = $(TESTS) loading plugin.so libwide.so libopenblas64_test.so
+tests: build/plain/libliftblas.so build/steps build/plain/steps build/fault_loader/libvulkan.so.1 $(TESTED:%=build/single/%) $(TESTED:%=build/double/%)
 
 build/%.h: shaders/%.comp
 	@mkdir -p $(@D)
@@ -50,21 +51,32 @@ build/plain/libliftblas.so: $(CORE:%=build/plain/%.o) build/plain/blas.o
 build/liftblas-calibrate: tools/calibrate.c $(CORE:%=build/%.o)
 	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
 
-$(TESTS:%=build/%): build/%: tests/%.c tests/exact.h tests/software.h
-	@mkdir -p $(@D)
-	$(CC) -std=gnu17 -Wall -Wextra -pthread $(SYMBOLS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BLAS) -ldl -lm
-build/load: SYMBOLS = -rdynamic # the plugin uses some of the program
-build/plugin.so: tests/plugin.c tests/exact.h
-	@mkdir -p $(@D)
-	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $<
-# not linked with a BLAS: LiftBLAS brings sgemm_
-build/loading: tests/loading.c tests/exact.h tests/software.h
-	@mkdir -p $(@D)
-	$(CC) -std=gnu17 -Wall -Wextra -pthread -rdynamic -Wl,--unresolved-symbols=ignore-all $(CFLAGS) $(LDFLAGS) -o $@ $< -ldl
+# The tests of the library exist twice, for SGEMM and for DGEMM.
+TEST_FLAGS = -std=gnu17 -Wall -Wextra -ffp-contract=off -pthread
+define TEST_RULES
+$(TESTS:%=build/$(1)/%): build/$(1)/%: tests/%.c tests/real.h tests/exact.h tests/software.h
+	@mkdir -p $$(@D)
+	$$(CC) $$(TEST_FLAGS) $(2) $$(SYMBOLS) $$(CFLAGS) $$(LDFLAGS) -o $$@ $$< $$(BLAS) -ldl -lm
+build/$(1)/load: SYMBOLS = -rdynamic # the plugin uses some of the program
+build/$(1)/plugin.so: tests/plugin.c tests/real.h tests/exact.h
+	@mkdir -p $$(@D)
+	$$(CC) $$(TEST_FLAGS) $(2) -fPIC -shared $$(CFLAGS) -o $$@ $$<
+# not linked with a BLAS: LiftBLAS brings sgemm_ and dgemm_
+build/$(1)/loading: tests/loading.c tests/real.h tests/exact.h tests/software.h
+	@mkdir -p $$(@D)
+	$$(CC) $$(TEST_FLAGS) $(2) -rdynamic -Wl,--unresolved-symbols=ignore-all $$(CFLAGS) $$(LDFLAGS) -o $$@ $$< -ldl
 # the same library under a name that LiftBLAS does not know, and under one that it takes for 64 bits
-build/libwide.so build/libopenblas64_test.so: tests/wide_blas.c
-	@mkdir -p $(@D)
-	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $<
+build/$(1)/libwide.so build/$(1)/libopenblas64_test.so: tests/wide_blas.c tests/real.h
+	@mkdir -p $$(@D)
+	$$(CC) $$(TEST_FLAGS) $(2) -fPIC -shared $$(CFLAGS) -o $$@ $$<
+endef
+$(eval $(call TEST_RULES,single,))
+$(eval $(call TEST_RULES,double,-DDOUBLE))
+# this one tests inner functions of the library
+build/steps: tests/steps.c tests/model.h $(CORE:%=build/%.o)
+	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) -ldl -lm
+build/plain/steps: tests/steps.c tests/model.h $(CORE:%=build/plain/%.o)
+	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) -ldl -lm
 build/fault_loader/libvulkan.so.1: tests/fault_vulkan.c
 	@mkdir -p $(@D)
 	$(CC) -std=gnu17 -Wall -Wextra -fPIC -shared $(CFLAGS) -o $@ $< -ldl

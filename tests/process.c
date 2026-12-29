@@ -6,6 +6,7 @@
 #include "exact.h"
 #include "software.h"
 #include <pthread.h>
+#include <stdint.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -211,6 +212,43 @@ static int cancelled(void)
 	return 0;
 }
 
+/* The library reads A and B more than once. If another thread changes them meanwhile, the result is wrong, whatever library does it. But
+ * no call may hang, crash, or write outside of C, and the next product must be right. */
+static void *scribble(void *unused)
+{
+	uint64_t state = 88172645463325252u;
+	while (!stop) {
+		state ^= state << 13, state ^= state >> 7, state ^= state << 17;
+		volatile real *place = &large.a[state % ((size_t)large.m * large.k)];
+		real any;
+		memcpy(&any, &state, sizeof(real)); /* also NaN, infinity and subnormal numbers */
+		*place = state >> 60 < 12 ? (real)(state >> 40 & 7) : any;
+	}
+	return unused;
+}
+
+static int changed_operand(void)
+{
+	enum { MARGIN = 4096 };
+	const size_t count = (size_t)large.m * large.n;
+	real *c = malloc((count + 2 * MARGIN) * sizeof(real)), *a = malloc((size_t)large.m * large.k * sizeof(real));
+	memcpy(a, large.a, (size_t)large.m * large.k * sizeof(real));
+	int bad = !exact_run(&large, 0);
+	pthread_t t;
+	pthread_create(&t, NULL, scribble, NULL);
+	for (int i = 0; i < 300; i++) {
+		for (size_t p = 0; p < count + 2 * MARGIN; p++)
+			c[p] = 7;
+		C_GEMM(102, 111, 111, large.m, large.n, large.k, 1, large.a, large.m, large.b, large.k, 0, c + MARGIN, large.m);
+		for (size_t p = 0; p < MARGIN; p++)
+			bad += c[p] != 7 || c[MARGIN + count + p] != 7;
+	}
+	stop = true;
+	pthread_join(t, NULL);
+	memcpy(large.a, a, (size_t)large.m * large.k * sizeof(real));
+	return bad || !exact_run(&large, 0);
+}
+
 static bool armed;
 __attribute__((destructor)) static void in_destructor(void)
 {
@@ -227,7 +265,7 @@ int main(int argc, char **argv)
 		{"fork after the first use", fork_after, true},
 		{"fork during products", fork_during, true}, {"call from atexit", at_exit, false}, {"call from a destructor", destructor, false},
 		{"pool that ends at exit", pool_at_exit, true},
-		{"cancelled thread", cancelled, true}, {"buffers of whole pages", whole_pages, true},
+		{"A changes during products", changed_operand, true}, {"cancelled thread", cancelled, true}, {"buffers of whole pages", whole_pages, true},
 		{"exit while threads begin", exit_while_starting, true}};
 	int bad = 0, status;
 	small = exact_new(90, 80, 70), large = exact_new(300, 310, 320);

@@ -9,8 +9,8 @@
 #include <link.h>
 #include <stdint.h>
 
-void sgemm_(const char *, const char *, const int64_t *, const int64_t *, const int64_t *, const float *, const float *, const int64_t *,
-            const float *, const int64_t *, const float *, float *, const int64_t *);
+void GEMM(const char *, const char *, const int64_t *, const int64_t *, const int64_t *, const real *, const real *, const int64_t *,
+            const real *, const int64_t *, const real *, real *, const int64_t *);
 
 static __thread bool listing;
 static bool nested;
@@ -39,11 +39,11 @@ static int child(const struct exact *e, int transposes, int fail)
 	((void (*)(const char *, int, int))dlsym(loader, "fault_arm"))("vkQueueSubmit", fail, -2);
 	const bool ta = transposes & 1, tb = transposes & 2;
 	const int64_t m = e->m, n = e->n, k = e->k, lda = ta ? k : m, ldb = tb ? n : k;
-	const float alpha = -2, beta = 3;
-	float *c = malloc(4ul * m * n);
-	memcpy(c, e->before, 4ul * m * n);
-	sgemm_(ta ? "T" : "N", tb ? "T" : "N", &m, &n, &k, &alpha, ta ? e->at : e->a, &lda, tb ? e->bt : e->b, &ldb, &beta, c, &m);
-	if (memcmp(c, e->want, 4ul * m * n))
+	const real alpha = -2, beta = 3;
+	real *c = malloc(sizeof(real) * m * n);
+	memcpy(c, e->before, sizeof(real) * m * n);
+	GEMM(ta ? "T" : "N", tb ? "T" : "N", &m, &n, &k, &alpha, ta ? e->at : e->a, &lda, tb ? e->bt : e->b, &ldb, &beta, c, &m);
+	if (memcmp(c, e->want, sizeof(real) * m * n))
 		return WRONG;
 	if (nested)
 		return NESTED;

@@ -38,7 +38,7 @@ static int child(const struct exact *list, int count, const char *function, int 
 	return calls() < n ? NOT_REACHED : RIGHT;
 }
 
-/* Import always refused, so A and B are copied: the copies count for LIFTBLAS_MAX_MEMORY=1 too. And no product may ask for A and B
+/* Import always refused, so A and B are copied: the copies count for LIFTBLAS_MAX_MEMORY too. And no product may ask for A and B
  * if the limit leaves no room for it. */
 static int limited(const struct exact *list, int count)
 {
@@ -55,9 +55,10 @@ static int limited(const struct exact *list, int count)
 		bad += !exact_run(&list[i], false);
 	const int before = calls();
 	bad += !exact_run(&hopeless, false);
-	printf("limit 1024 KiB, copies included: at most %zu KiB used; %d useless look at A or B\n", peak() / 1024, calls() - before);
+	const size_t limit = strtoul(getenv("LIFTBLAS_MAX_MEMORY"), NULL, 10); /* MiB */
+	printf("limit %zu KiB, copies included: at most %zu KiB used; %d useless look at A or B\n", limit * 1024, peak() / 1024, calls() - before);
 	fflush(stdout);
-	return bad || before == 0 || calls() != before || peak() > (1024 + 64) * 1024; /* 64: the driver's rounding */
+	return bad || before == 0 || calls() != before || peak() > (limit * 1024 + 64) * 1024; /* 64: the driver's rounding */
 }
 
 /* Once exit() has begun, nothing may go to the GPU any more: the driver takes itself down. */
@@ -80,12 +81,21 @@ static int submits_after_exit(void)
 	return !exact_run(&last, 0);
 }
 
+/* A product that needs several jobs. In DGEMM lines of 6000 numbers do not fit into the small limit of memory. */
+enum { LONG_SIDE = ONLY(200, 700), LONG_DEPTH = ONLY(6000, 600) };
+
 /* exit() while another thread is in a long product: it must wait until no job runs, and no new one may begin. The CPU then does
  * the product. The first handler is older than Vulkan, so it runs after the one of the library. The second one runs before that. */
 static struct exact long_one;
 static pthread_t worker;
 static int (*submissions)(void), (*running)(void), submitted;
-static void *long_product(void *unused) { return exact_run(&long_one, 0) ? &long_one : unused; }
+static volatile bool finished;
+static void *long_product(void *unused)
+{
+	const bool right = exact_run(&long_one, 0);
+	finished = true;
+	return right ? &long_one : unused;
+}
 static void exit_begins(void) { submitted = submissions(); }
 static void exit_goes_on(void)
 {
@@ -103,7 +113,7 @@ static int exit_during_a_product(void)
 	void *loader = dlopen(LOADER, RTLD_NOW);
 	submissions = (int (*)(void))dlsym(loader, "fault_calls"), running = (int (*)(void))dlsym(loader, "fault_running");
 	((void (*)(const char *, int, int))dlsym(loader, "fault_arm"))("vkQueueSubmit", 1 << 30, 0);
-	long_one = exact_new(200, 200, 6000), last = exact_new(100, 90, 80);
+	long_one = exact_new(LONG_SIDE, LONG_SIDE, LONG_DEPTH), last = exact_new(100, 90, 80);
 	atexit(exit_goes_on);
 	if (!exact_run(&last, 0))
 		_exit(1);
@@ -111,15 +121,17 @@ static int exit_during_a_product(void)
 	setenv("FAULT_SLOW", "30", 1);
 	const int before = submissions();
 	pthread_create(&worker, NULL, long_product, NULL);
-	while (submissions() < before + 3)
+	while (submissions() < before + 3 && !finished)
 		usleep(1000);
+	if (submissions() < before + 3)
+		return puts("the long product needs too few jobs for this test"), fflush(stdout), _exit(1), 1;
 	return 0;
 }
 
 /* Long products, so that several jobs wait at the same time. The length of the next job depends on how long they took. */
 static int waits_out_of_order(void)
 {
-	const struct exact deep = exact_new(200, 200, 6000);
+	const struct exact deep = exact_new(LONG_SIDE, LONG_SIDE, LONG_DEPTH);
 	void *loader = dlopen(LOADER, RTLD_NOW);
 	int (*most)(void) = (int (*)(void))dlsym(loader, "fault_most_jobs"), (*wrong)(void) = (int (*)(void))dlsym(loader, "fault_out_of_order");
 	int bad = 0;
@@ -134,7 +146,7 @@ int main(void)
 {
 	if (!software_only())
 		return puts("REFUSED: only with a software driver, never on a real GPU"), 1;
-	/* With LIFTBLAS_MAX_MEMORY=1 the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
+	/* With the small LIFTBLAS_MAX_MEMORY of run.sh the ones with 1100 columns need several blocks. After a fault the CPU must do exactly the columns
 	 * that are left: with beta = 3 a column that is done twice, or not at all, has a wrong value. The third needs two rounds in k. */
 	const struct exact wide = exact_new(420, 1100, 100), list[PRODUCTS] = {exact_new(100, 90, 80), wide, exact_new(70, 60, 1500), exact_new(90, 80, 70), wide, wide, wide, wide};
 	int points = 0, bad = 0, limit = 1, late = 1, order = 1, ending = 1;

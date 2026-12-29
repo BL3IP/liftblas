@@ -5,16 +5,15 @@
 #include <dlfcn.h>
 #include <pthread.h>
 
-typedef void c_sgemm(int, int, int, int, int, int, float, const float *, int, const float *, int, float, float *, int);
-static c_sgemm *lifted;
+static c_gemm *lifted;
 static struct exact e;
 
 static bool run(void)
 {
-	float *c = malloc(4ul * e.m * e.n);
-	memcpy(c, e.before, 4ul * e.m * e.n);
+	real *c = malloc(sizeof(real) * e.m * e.n);
+	memcpy(c, e.before, sizeof(real) * e.m * e.n);
 	lifted(102, 111, 111, e.m, e.n, e.k, -2, e.a, e.m, e.b, e.k, 3, c, e.m);
-	const bool same = !memcmp(c, e.want, 4ul * e.m * e.n);
+	const bool same = !memcmp(c, e.want, sizeof(real) * e.m * e.n);
 	free(c);
 	return same;
 }
@@ -22,7 +21,7 @@ static bool run(void)
 static void *work(void *name)
 {
 	void *library = dlopen(name, RTLD_NOW | RTLD_LOCAL);
-	lifted = library ? (c_sgemm *)dlsym(library, "cblas_sgemm") : NULL;
+	lifted = library ? (c_gemm *)dlsym(library, TEXT(C_GEMM)) : NULL;
 	return lifted && run() && !vulkan_loaded() ? name : NULL;
 }
 
