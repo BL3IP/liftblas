@@ -100,8 +100,8 @@ static bool has_features(struct device *d)
 	vkGetPhysicalDeviceFeatures2(d->physical, &all);
 	if (!matrix.cooperativeMatrix || !v12.vulkanMemoryModel || !v12.shaderInt8 || !v12.storageBuffer8BitAccess)
 		d->exact = 0;
-	return (PLAIN || (matrix.cooperativeMatrix && v12.vulkanMemoryModel)) && v13.computeFullSubgroups && v12.bufferDeviceAddress &&
-	       all.features.shaderInt64;
+	return (PLAIN || (matrix.cooperativeMatrix && v12.vulkanMemoryModel)) && v13.computeFullSubgroups &&
+	       v13.maintenance4 /* the size of a workgroup is a constant that we choose */ && v12.bufferDeviceAddress && all.features.shaderInt64;
 }
 
 static bool usable(PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR shapes, struct device *d)
@@ -148,7 +148,8 @@ static bool create_device(struct device *d, uint32_t family)
 	VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix = {
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, .cooperativeMatrix = VK_TRUE};
 	VkPhysicalDeviceVulkan13Features v13 = {
-		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = matrices ? &matrix : NULL, .computeFullSubgroups = VK_TRUE};
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = matrices ? &matrix : NULL, .computeFullSubgroups = VK_TRUE,
+		.maintenance4 = VK_TRUE};
 	VkPhysicalDeviceVulkan12Features v12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
 		.pNext = &v13, .bufferDeviceAddress = VK_TRUE, .vulkanMemoryModel = matrices,
 		.shaderInt8 = d->exact != 0, .storageBuffer8BitAccess = d->exact != 0};
@@ -246,7 +247,7 @@ bool device_open(struct device *d)
 		return say(1, "%s: start failed, everything stays on the CPU", d->name), false;
 	}
 	vkDestroyInstance(instance, NULL);
-	return say(1, "no GPU with FP32 cooperative matrices, everything stays on the CPU"), false;
+	return say(1, "no GPU with FP32 cooperative matrices and the other features that LiftBLAS needs, everything stays on the CPU"), false;
 }
 
 static int find_type(const struct device *d, uint32_t allowed, VkMemoryPropertyFlags needed, VkMemoryPropertyFlags wanted, VkMemoryPropertyFlags unwanted)

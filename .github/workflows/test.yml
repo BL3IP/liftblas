@@ -20,7 +20,7 @@ jobs:
       - name: the matrix build must refuse a driver without FP32 matrices
         run: |
           LD_PRELOAD=$PWD/build/libliftblas.so LIFTBLAS=force LIFTBLAS_VERBOSE=1 build/single/compare 2>&1 | tee out
-          grep "no GPU with FP32 cooperative matrices, everything stays on the CPU" out
+          grep "no GPU with FP32 cooperative matrices" out
           grep " 0 failed" out
       - name: ordinary shader on lavapipe. DGEMM needs matrices of 8-bit integers, which this older Mesa may not have.
         run: |
