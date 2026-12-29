@@ -51,7 +51,7 @@ static struct matrix fresh(size_t rows, size_t depth, enum kind kind, int lift)
 	return x;
 }
 
-static unsigned long several; /* products that came in several blocks of columns */
+static unsigned long several, too_large; /* products that came in several blocks of columns, or did not fit into the limit of memory */
 struct expected { const double *t; size_t rows, wrong, seen, blocks; };
 
 /* Half of the times the GPU has finished the next columns before anybody looks at these ones: they must not be in the same place. */
@@ -115,9 +115,8 @@ static bool right_facts(const struct facts *f, const double *line, size_t step, 
 	return same && norms;
 }
 
-static bool one_product(size_t rows, size_t columns, size_t depth, enum kind ka, enum kind kb)
+static bool one_product(size_t rows, size_t columns, size_t depth, enum kind ka, enum kind kb, uint32_t planes)
 {
-	const uint32_t planes = 4 + (uint32_t)below(MOST_PLANES - 3);
 	const struct matrix a = fresh(rows, depth, ka, 0), b = fresh(columns, depth, kb, ka == HUGE_ONES ? -400 : 0);
 	struct product q = {{a.data, rows, a.row_step, a.depth_step}, {b.data, columns, b.row_step, b.depth_step}, depth, 8};
 	double *want = malloc(8 * rows * columns), room = 0.5 * (1 - 0x1p-12);
@@ -127,9 +126,12 @@ static bool one_product(size_t rows, size_t columns, size_t depth, enum kind ka,
 	struct expected e = {.t = want, .rows = rows};
 	const struct facts *f = gpu64_begin(&q) ? gpu64_scan(&q) : NULL;
 	if (!f) { /* with a small limit of memory that is right for some shapes */
-		printf("not on the GPU: %zu x %zu x %zu\n", rows, columns, depth);
+		const bool allowed = config()->max_memory < 256 << 20 && (rows + 32) * depth * MOST_PLANES > config()->max_memory / 8;
+		if (!allowed)
+			printf("WRONG   not on the GPU: %zu x %zu x %zu\n", rows, columns, depth);
+		too_large++;
 		free(a.data), free(b.data), free(want);
-		return config()->max_memory < 256 << 20 && (rows + 32) * depth * MOST_PLANES > config()->max_memory / 8;
+		return allowed;
 	}
 	for (size_t i = 0; i < rows; i++)
 		wrong_facts += !right_facts(&f[i], a.data + i * a.row_step, a.depth_step, depth);
@@ -289,13 +291,14 @@ int main(int argc, char **argv)
 	for (uint32_t planes = 4; planes <= MOST_PLANES && config()->max_memory >= 256 << 20; planes += 8, count++) /* they need long lines */
 		bad += !fullest_sums(66051, planes);
 	bad += !fullest_sums(66052, 4);
-	for (int i = 0; i < 3 && config()->max_memory < 256 << 20; i++, count++) /* with 12 planes and more: A in blocks of rows, several parts of B for each */
-		bad += !one_product(100, 260, 1000, UNIFORM, SPREAD);
+	/* With 8 MiB these are for one or the other size of the hardware's matrices: A in blocks of rows, and several parts of B for each. */
+	for (uint32_t planes = 13; planes <= 18 && config()->max_memory < 256 << 20; planes++, count++)
+		bad += !one_product(200, 520, 1000, UNIFORM, SPREAD, planes);
 	bad += !refusals();
 	for (; difftime(time(NULL), begin) < seconds && bad < 5; count++) {
 		const size_t steps = below(3) ? 2000000 : 200000, depth = 1 + below(below(4) ? 600 : below(2) ? 5000 : 8), rows = 1 + below(200), most = steps / depth / rows + 1;
-		bad += !one_product(rows, 1 + below(most < 4000 ? most : 4000), depth, below(KINDS), below(KINDS - 2));
+		bad += !one_product(rows, 1 + below(most < 4000 ? most : 4000), depth, below(KINDS), below(KINDS - 2), 4 + (uint32_t)below(MOST_PLANES - 3));
 	}
-	printf("%lu products on %s, %lu in several blocks, %lu wrong\n", count, gpu_name(), several, bad);
+	printf("%lu products on %s, %lu in several blocks, %lu too large for the limit of memory, %lu wrong\n", count, gpu_name(), several, too_large, bad);
 	return bad != 0 || (config()->max_memory < 256 << 20 && !several);
 }

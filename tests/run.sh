@@ -61,7 +61,7 @@ if [ $precision = double ]; then
 	cat "$out/bits"
 	[ "$(wc -l < "$out/bits")" -eq 1 ] && grep -q "^ *5 " "$out/bits"; result $? "the same bits with 1, 6 and 18 threads and in any number of blocks"
 	check "every step of DGEMM on the GPU, bit for bit" env LIFTBLAS=force $inner/steps 20
-	check "the same with $small MiB, in several blocks" env LIFTBLAS=force LIFTBLAS_MAX_MEMORY=$small $inner/steps 20 2
+	check "the same with 8 MiB, in several blocks" env LIFTBLAS=force LIFTBLAS_MAX_MEMORY=8 $inner/steps 20 2
 	if command -v python3 > /dev/null; then
 		check "difficult inputs: the accuracy rule against exact fractions" env LIFTBLAS=force python3 tests/oracle.py $inner/steps
 	else
