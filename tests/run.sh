@@ -58,11 +58,11 @@ cat "$out/process"
 
 [ -n "$device" ] || exit $bad
 if [ $precision = double ]; then
-	for way in "1 1024" "6 1024" "18 1024" "1 12" "18 12"; do # threads of the CPU, MiB of GPU memory
+	for way in "1 1024" "3 1024" "8 1024" "1 12" "8 12"; do # threads of the CPU, MiB of GPU memory
 		with LIFTBLAS=force OPENBLAS_NUM_THREADS=${way% *} OMP_NUM_THREADS=${way% *} LIFTBLAS_MAX_MEMORY=${way#* } $programs/compare 9
 	done | grep "^bits" | sort | uniq -c > "$out/bits"
 	cat "$out/bits"
-	[ "$(wc -l < "$out/bits")" -eq 1 ] && grep -q "^ *5 " "$out/bits"; result $? "the same bits with 1, 6 and 18 threads and in any number of blocks"
+	[ "$(wc -l < "$out/bits")" -eq 1 ] && grep -q "^ *5 " "$out/bits"; result $? "the same bits with 1, 3 and 8 threads and in any number of blocks"
 	check "every step of DGEMM on the GPU, bit for bit" env LIFTBLAS=force $inner/steps $seconds
 	check "the same with 8 MiB, in several blocks" env LIFTBLAS=force LIFTBLAS_MAX_MEMORY=8 $inner/steps $seconds 2
 	if command -v python3 > /dev/null; then

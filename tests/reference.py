@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Exact model of the LiftBLAS 0.2 arithmetic (SPEC.md), the oracle of its tests.
+# SPDX-License-Identifier: BSD-3-Clause
+"""Exact model of the arithmetic of DGEMM on the GPU, the oracle of its tests.
 
 Pure Python, no packages. Every step works on integers or on values that are
-rounded to FP32 where the shader uses FP32, and asserts the widths of SPEC.md.
-Written from SPEC.md; no code was taken from other projects.
+rounded to FP32 where the shader uses FP32, and asserts that they fit.
+No code was taken from other projects.
 
     python3 reference.py            self test (steps, rule, final results)
     python3 reference.py tables 14  constants of the shaders for s = 14
@@ -348,7 +349,7 @@ class Steps:
 
 def product(a, b, factor=1, steps=None, plan=None):
     """T = A B as the GPU makes it. a: rows, b: columns, both lists of floats.
-    factor: the c of SPEC.md; None means c = k.
+    factor: how much more error than the default is allowed; None means k times.
 
     Returns (plan, T as list of rows) or (reason, None).
     """
