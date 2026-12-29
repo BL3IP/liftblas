@@ -1,15 +1,18 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* traps LIBRARY flags|on: programs may look at the floating-point exceptions, or be stopped by them (feenableexcept, gfortran -ffpe-trap).
+/* traps LIBRARY flags|on|flush: programs may look at the floating-point exceptions, or be stopped by them (feenableexcept, gfortran -ffpe-trap).
  * flags: a product with all numbers in range raises no overflow, invalid, division by zero or underflow, and nothing at all if it is
  *        exact, unless LIBRARY does so when it is called directly. What was raised before stays, and an overflow of alpha T is reported.
  *        errno stays as it was.
- * on:    the same with these traps switched on, before Vulkan starts. A mistake ends the program: on a real GPU only after "flags". */
+ * on:    the same with these traps switched on, before Vulkan starts. A mistake ends the program: on a real GPU only after "flags".
+ * flush: "flags" in a program that flushes subnormal numbers to zero (-ffast-math). The setting stays, and only the last step, C = beta C +
+ *        alpha T, follows it: the bits are those of a program without it, with 0 for each subnormal result. */
 #define _GNU_SOURCE
 #include "real.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fenv.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,6 +54,22 @@ static real *matrix(enum kind kind, int rows, int columns)
 	return x;
 }
 
+/* The bits for flush-to-zero, and on x86 also for subnormal operands */
+#ifdef __x86_64__
+enum { FLUSH = 0x8040 };
+static unsigned long control(void) { return __builtin_ia32_stmxcsr(); }
+static void set_control(unsigned long x) { __builtin_ia32_ldmxcsr((unsigned)x); }
+#elif defined(__aarch64__)
+enum { FLUSH = 1 << 24 };
+static unsigned long control(void) { unsigned long x; __asm__ volatile("mrs %0, fpcr" : "=r"(x)); return x; }
+static void set_control(unsigned long x) { __asm__ volatile("msr fpcr, %0" : : "r"(x)); }
+#else
+enum { FLUSH = 0 };
+static unsigned long control(void) { return 0; }
+static void set_control(unsigned long x) { (void)x; }
+#endif
+static unsigned long flushing(void) { return control() & FLUSH; }
+
 static const char *names(int raised)
 {
 	static char text[64];
@@ -76,13 +95,47 @@ static int wrong(c_gemm *cpu, const struct test *t, int before, int traps)
 	feraiseexcept(before);
 	feenableexcept(traps);
 	errno = 0;
+	const unsigned long flush = flushing();
 	const int raised = raised_by(C_GEMM, t, a, b, c), left = fegetexcept(), number = errno;
 	fedisableexcept(FE_ALL_EXCEPT);
-	const int bad = (raised & ~allowed) || (before | t->expected) & ~raised || left != traps || number;
+	const int bad = flushing() != flush || (raised & ~allowed) || (before | t->expected) & ~raised || left != traps || number;
 	printf("%s  %-46s raised:%s%s", bad ? "WRONG" : "right", t->what, names(raised), left == traps ? "" : ", other traps than before");
 	printf(number ? ", errno %d\n" : "\n", number);
 	free(a), free(b), free(c);
 	return bad;
+}
+
+/* The product with subnormal numbers in A and in T, first while the program flushes them and then without */
+static int wrong_flushed(int m, int n, int k, real alpha)
+{
+	const size_t size = (size_t)m * (size_t)n;
+	real *a = matrix(ORDINARY, m, k), *b = matrix(ORDINARY, k, n), *c = matrix(ONE, m, n), *d = matrix(ONE, m, n);
+	size_t bad = 0, subnormal = 0;
+	const unsigned long before = control();
+	set_control(before & ~(unsigned long)FLUSH);
+	for (size_t i = 0; i < (size_t)m * (size_t)k; i++)
+		a[i] *= i % 7 ? 1 : ONLY(FLT_MIN, DBL_MIN) / 8;
+	for (int i = 0; i < m; i += 3) /* small rows, for subnormal results */
+		for (int p = 0; p < k; p++)
+			a[(size_t)i + (size_t)p * (size_t)m] = ONLY(FLT_MIN, DBL_MIN) * ONLY(0x1p20f, 0x1p20) * number(ORDINARY, i, p);
+	for (int j = 0; j < n; j += 2)
+		for (int p = 0; p < k; p++)
+			b[(size_t)p + (size_t)j * (size_t)k] *= ONLY(0x1p-32f, 0x1p-32);
+	set_control(before);
+	C_GEMM(102, 111, 111, m, n, k, alpha, a, m, b, k, 0, c, m);
+	const bool kept = flushing() == (before & FLUSH);
+	set_control(before & ~(unsigned long)FLUSH);
+	C_GEMM(102, 111, 111, m, n, k, alpha, a, m, b, k, 0, d, m);
+	for (size_t i = 0; i < size; i++) {
+		const bool small = fpclassify(d[i]) == FP_SUBNORMAL;
+		const real want = small ? 0 : d[i];
+		subnormal += small;
+		bad += c[i] != want;
+	}
+	set_control(before);
+	printf("%s  %d x %d x %d with subnormal numbers: %zu wrong, %zu flushed%s\n", bad || !kept ? "WRONG" : "right", m, n, k, bad, subnormal, kept ? "" : ", setting lost");
+	free(a), free(b), free(c), free(d);
+	return bad || !kept;
 }
 
 int main(int argc, char **argv)
@@ -105,12 +158,19 @@ int main(int argc, char **argv)
 	void *library = argc == 3 ? dlopen(argv[1], RTLD_NOW) : NULL;
 	c_gemm *cpu = library ? (c_gemm *)dlsym(library, TEXT(C_GEMM)) : NULL;
 	const int on = argc == 3 && !strcmp(argv[2], "on") ? SERIOUS : 0;
+	const bool flush = argc == 3 && !strcmp(argv[2], "flush");
 	int bad = 0;
-	if (!cpu || (!on && strcmp(argv[2], "flags")))
-		return puts("traps LIBRARY flags|on"), 2;
+	if (!cpu || (!on && !flush && strcmp(argv[2], "flags")))
+		return puts("traps LIBRARY flags|on|flush"), 2;
 	if (on && (feenableexcept(on) == -1 || fegetexcept() != on))
 		return puts("SKIPPED: this processor has no floating-point traps"), 0;
 	fedisableexcept(FE_ALL_EXCEPT);
+	if (flush) {
+		set_control(control() | FLUSH);
+		if (flushing() != FLUSH || !FLUSH)
+			return puts("SKIPPED: this processor cannot flush subnormal numbers"), 0;
+		bad += wrong_flushed(160, 160, 160, 1) + wrong_flushed(1100, 1000, 40, ONLY(0x1p-30f, 0x1p-30)); /* the first product starts Vulkan */
+	}
 	for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
 		bad += wrong(cpu, &tests[i], 0, on);
 	if (!on)

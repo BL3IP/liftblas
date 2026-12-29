@@ -63,10 +63,15 @@ FINISH(finish_double, double)
 static void finish_block(struct finish *f, const void *t, size_t ld, size_t first, size_t columns)
 {
 	const struct gemm *g = f->g;
+	fenv_t ours;
 	f->t = t, f->ldt = ld, f->first = first;
+	fegetenv(&ours);
+	if (g->environment)
+		fesetenv(g->environment);
 	feclearexcept(FE_ALL_EXCEPT);
 	parallel(columns, columns * g->m * g->bytes, g->bytes == sizeof(double) ? finish_double : finish_single, f);
 	f->raised |= fetestexcept(FE_ALL_EXCEPT);
+	fesetenv(&ours);
 }
 
 /* C is written only after the GPU has finished a block of whole columns. If a later block fails, the CPU does the

@@ -5,6 +5,7 @@
 #endif
 #ifndef LIFTBLAS_H
 #define LIFTBLAS_H
+#include <fenv.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -89,6 +90,7 @@ struct gemm {
 	double alpha, beta;
 	const void *a, *b;
 	void *c;
+	const fenv_t *environment; /* rounding and treatment of subnormal numbers for C = beta C + alpha T. NULL: as they are */
 };
 struct gemm gemm_columns(const struct gemm *, size_t first, size_t count); /* the same product for some columns of op(B) and C only */
 bool gemm_wanted(const struct gemm *);      /* is the GPU the better place? */

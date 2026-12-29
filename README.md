@@ -135,7 +135,7 @@ The GPU has no FP64, but its matrix units multiply 8-bit integers without any er
 3. A and B are scaled and rounded to integers. For each modulus (256, 253, 251 ...), the GPU multiplies the remainders, which fit into 8 bits. Ordinary random numbers need about 15 to 17 of these products.
 4. The Chinese remainder theorem gives the exact product of the integers back. It is rounded once, to nearest, also if the result is subnormal.
 
-**The promise:** no entry of A B is further from the exact result than 2.000001 x 2^-53 times the same entry of |A| |B|, plus half of the smallest subnormal number if the result is subnormal. That does not depend on k. The usual bound for a CPU library is about k x 2^-53 times |A| |B|. After that comes C = beta C + alpha A B on the CPU, with its usual roundings.
+**The promise:** no entry of A B is further from the exact result than 2.000001 x 2^-53 times the same entry of |A| |B|, plus half of the smallest subnormal number if the result is subnormal. That does not depend on k. The usual bound for a CPU library is about k x 2^-53 times |A| |B|. After that comes C = beta C + alpha A B on the CPU, with its usual roundings. If the program flushes subnormal numbers to zero (`-ffast-math`, or `torch.set_flush_denormal`), only this last step does so too.
 
 Products that go to the CPU for other reasons than their size: NaN or infinity in A or B, a result that may overflow, rows or columns with only subnormal numbers, k above 66051, m + n above 65535 (the M5 Max does not start more groups of threads at once), an alpha that is not finite, a rounding mode other than to nearest, and numbers of very different size where the promise would need more than 28 moduli.
 

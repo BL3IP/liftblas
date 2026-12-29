@@ -148,14 +148,19 @@ static size_t try_gpu(int64_t m, int64_t n, int64_t k, int64_t lda, int64_t ldb,
 	g->lda = (size_t)lda, g->ldb = (size_t)ldb, g->ldc = (size_t)ldc;
 	/* A thread that is cancelled in the middle would keep the GPU for itself for ever. And the program may trap floating-point
 	 * exceptions, or look at their flags or at errno: it must not notice those of our own arithmetic and of the driver. The exceptions
-	 * of the result come last, when the GPU is free again, because a trap may never return. */
+	 * of the result come last, when the GPU is free again, because a trap may never return. Nor may its rounding mode or a processor
+	 * that flushes subnormal numbers to zero change our own arithmetic. Only C = beta C + alpha T follows these settings. */
 	const int number = errno;
 	int before;
-	fenv_t program;
+	fenv_t program, quiet; /* quiet: the same without traps */
 	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &before);
 	feholdexcept(&program);
+	fegetenv(&quiet);
+	fesetenv(FE_DFL_ENV);
+	g->environment = &quiet;
 	const size_t done = gemm_wanted(g) ? gemm_run(g) : 0;
 	const int raised = done ? fetestexcept(FE_ALL_EXCEPT) : 0;
+	g->environment = NULL;
 	fesetenv(&program);
 	errno = number;
 	pthread_setcancelstate(before, NULL);
