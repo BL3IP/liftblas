@@ -34,6 +34,13 @@ static bool every_device_is_a_cpu(void)
 	return true;
 }
 
+/* TEST_SHARE=4: the tests with hundreds of processes make only every fourth try. run.sh sets it for DGEMM if SHORT=1. */
+static inline int share(void)
+{
+	const char *text = getenv("TEST_SHARE");
+	return text && atoi(text) > 0 ? atoi(text) : 1;
+}
+
 /* In a child, so that the caller has not used Vulkan itself. */
 static bool software_only(void)
 {

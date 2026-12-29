@@ -170,8 +170,8 @@ int main(void)
 		exit(exit_during_a_product());
 	waitpid(fourth, &ending, 0);
 	for (size_t f = 0; f < sizeof(faults) / sizeof(faults[0]); f++) {
-		int n = 1, status = 0;
-		for (;; n++) {
+		int n = 1, tries = 0, status = 0;
+		for (;; n += share(), tries++) {
 			fflush(stdout);
 			const pid_t pid = fork();
 			if (pid == 0)
@@ -187,7 +187,7 @@ int main(void)
 					return 1;
 			}
 		}
-		printf("%-40s %6d  failed at each of %d calls\n", faults[f].function, faults[f].result, n - 1);
+		printf("%-40s %6d  failed at %s%d calls\n", faults[f].function, faults[f].result, share() > 1 ? "" : "each of ", tries);
 	}
 	printf("%d faults, %d with a wrong result\n", points, bad);
 	return bad != 0 || limit != 0 || late != 0 || order != 0 || ending != 0;

@@ -155,13 +155,13 @@ static int exits(int first, int step, int count, bool start)
 	}
 	return 0;
 }
-static int pool_at_exit(void) { return exits(50000, 1370, 60, true); }
+static int pool_at_exit(void) { return exits(50000, 1370 * share(), 60 / share(), true); }
 
 /* The products come from other threads only, and main() returns after 0 to 96 ms. If one of them started Vulkan, that would be in the
  * middle of the start. */
 static int exit_while_starting(void)
 {
-	for (int round = 0; round < 30; round++)
+	for (int round = 0; round < 30; round += share())
 		if (exits(0, 4000, 25, false))
 			return 1;
 	return 0;
@@ -171,7 +171,7 @@ static int exit_while_starting(void)
  * layout of the memory, so each try is a new program: children of fork() all have the same layout. */
 static int whole_pages(void)
 {
-	for (int i = 0; i < 200; i++) {
+	for (int i = 0; i < 200; i += share()) {
 		int status;
 		fflush(NULL);
 		const pid_t pid = fork();

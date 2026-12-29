@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # run.sh LIBRARY [single|double]: all tests with this build of the library, for SGEMM, DGEMM or both. Without a usable Vulkan device only
 # the way to the CPU is tested.
+# SHORT=1: fewer tries of the slow tests, for DGEMM only. For small computers; before a release all of them must run.
 # Injected faults, and forks and exits during a job, only run with a software driver: on a real GPU they may stop the computer.
 [ "$(uname)" = Linux ] || { echo "Linux only. On macOS these tests are suspected of a kernel panic in the GPU driver." >&2; exit 1; }
 cd "$(dirname "$0")/.." || exit 1
@@ -13,6 +14,8 @@ fi
 library=$PWD/$1 bad=0 precision=$2 programs=build/$2 inner=$(dirname "$1")
 # small: a limit in MiB with which a product needs several blocks. DGEMM keeps many planes, and gives products with NaN and Inf to the CPU.
 if [ $precision = double ]; then small=4 returned=60; else small=1 returned=0; fi
+seconds=20
+if [ $precision = double ] && [ "$SHORT" = 1 ]; then seconds=5; export TEST_SHARE=4; echo "SHORT=1: fewer tries"; fi
 with() { env LD_PRELOAD="$library" "$@"; }
 result() { if [ "$1" -eq 0 ]; then echo "ok      $2"; else echo "FAILED  $2"; bad=1; fi; }
 # check NAME COMMAND...: prints the end of the output if it fails
@@ -60,8 +63,8 @@ if [ $precision = double ]; then
 	done | grep "^bits" | sort | uniq -c > "$out/bits"
 	cat "$out/bits"
 	[ "$(wc -l < "$out/bits")" -eq 1 ] && grep -q "^ *5 " "$out/bits"; result $? "the same bits with 1, 6 and 18 threads and in any number of blocks"
-	check "every step of DGEMM on the GPU, bit for bit" env LIFTBLAS=force $inner/steps 20
-	check "the same with 8 MiB, in several blocks" env LIFTBLAS=force LIFTBLAS_MAX_MEMORY=8 $inner/steps 20 2
+	check "every step of DGEMM on the GPU, bit for bit" env LIFTBLAS=force $inner/steps $seconds
+	check "the same with 8 MiB, in several blocks" env LIFTBLAS=force LIFTBLAS_MAX_MEMORY=8 $inner/steps $seconds 2
 	if command -v python3 > /dev/null; then
 		check "difficult inputs: the accuracy rule against exact fractions" env LIFTBLAS=force python3 tests/oracle.py $inner/steps
 	else

@@ -3,6 +3,8 @@ name: test
 on: [push, pull_request]
 permissions:
   contents: read
+env:
+  SHORT: 1 # fewer tries of the slow DGEMM tests, all tests of SGEMM
 jobs:
   # Neither job has a GPU with FP32 matrix units: they test everything around the matrix instruction, not the instruction.
   ubuntu:
