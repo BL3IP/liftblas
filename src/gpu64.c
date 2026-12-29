@@ -74,7 +74,7 @@ struct known { struct layout l; struct product q; size_t a, b /* its operands li
 
 static struct known known_product(const struct shape *s, uint32_t planes)
 {
-	const size_t depth = s == shapes ? 301 : LONG + 1;
+	const size_t depth = (s == shapes ? 384 : LONG + 128) - 1; /* numbers in every unit of k, and something to fill */
 	struct known n = {.l = empty_layout(s, planes, depth)};
 	n.l.rows = n.l.high, n.l.part = n.l.columns = n.l.wide, n.l.scales = known_scales_at();
 	const size_t rows = n.l.high - 1, columns = n.l.wide - 1;
