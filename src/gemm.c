@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #include "liftblas.h"
+#include <fenv.h>
 #include <math.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -33,7 +34,7 @@ bool gemm_wanted(const struct gemm *g)
 	return atomic_load(&fits) > 0;
 }
 
-struct finish { const struct gemm *g; const void *t; size_t ldt, first; };
+struct finish { const struct gemm *g; const void *t; size_t ldt, first; int raised; };
 
 /* C = beta C + alpha T. With beta 0, C is not read: it may hold NaN or nothing at all. DGEMM adds to 0 then, as CPU libraries do: so a
  * result of 0 has no minus sign. SGEMM keeps the sign that the GPU gave it. */
@@ -58,40 +59,45 @@ struct finish { const struct gemm *g; const void *t; size_t ldt, first; };
 FINISH(finish_single, float)
 FINISH(finish_double, double)
 
+/* This step alone raises floating-point exceptions that belong to the result. As with CPU libraries, those of helper threads are lost. */
+static void finish_block(struct finish *f, const void *t, size_t ld, size_t first, size_t columns)
+{
+	const struct gemm *g = f->g;
+	f->t = t, f->ldt = ld, f->first = first;
+	feclearexcept(FE_ALL_EXCEPT);
+	parallel(columns, columns * g->m * g->bytes, g->bytes == sizeof(double) ? finish_double : finish_single, f);
+	f->raised |= fetestexcept(FE_ALL_EXCEPT);
+}
+
 /* C is written only after the GPU has finished a block of whole columns. If a later block fails, the CPU does the
  * columns that are left: A and B are unchanged, and so is every column that is not finished. */
-static size_t run_single(const struct gemm *g, const struct product *q)
+static size_t run_single(struct finish *f, const struct product *q)
 {
-	const size_t block = gpu_columns(q);
+	const size_t block = gpu_columns(q), n = f->g->n;
 	size_t done = 0, ld;
-	while (block && done < g->n) {
-		const size_t columns = g->n - done < block ? g->n - done : block;
+	while (block && done < n) {
+		const size_t columns = n - done < block ? n - done : block;
 		const float *t = gpu_multiply(q, done, columns, &ld);
 		if (!t)
 			break;
-		struct finish f = {g, t, ld, done};
-		parallel(columns, columns * g->m * sizeof(float), finish_single, &f);
+		finish_block(f, t, ld, done, columns);
 		done += columns;
 	}
 	return done;
 }
 
-static void finish_block(void *context, const double *t, size_t ld, size_t first, size_t columns)
-{
-	const struct gemm *g = context;
-	struct finish f = {g, t, ld, first};
-	parallel(columns, columns * g->m * sizeof(double), finish_double, &f);
-}
+static void finish_exact(void *f, const double *t, size_t ld, size_t first, size_t columns) { finish_block(f, t, ld, first, columns); }
 
 /* Nothing is written before the rule has accepted the scales and the planes with which the GPU then works. They depend only on the
  * operands: not on the memory limit, other threads, or earlier calls. */
-static size_t run_double(struct gemm *g, const struct product *q)
+static size_t run_double(struct finish *f, const struct product *q)
 {
+	const struct gemm *g = f->g;
 	const uint32_t most = config()->mode == MODE_FORCE ? MOST_PLANES : profile_planes(&profile()->twice, (double)g->m, (double)g->n, (double)g->k);
 	const struct facts *facts = gpu64_scan(q);
 	const uint32_t planes = facts ? rule_planes(facts, g->m, g->n, g->k, most, gpu64_scales()) : 0;
 	say(2, planes ? "%u planes" : "NaN, infinity or numbers of very different size: the CPU is better for them", planes);
-	return planes ? gpu64_multiply(q, planes, finish_block, g) : 0;
+	return planes ? gpu64_multiply(q, planes, finish_exact, f) : 0;
 }
 
 struct gemm gemm_columns(const struct gemm *g, size_t first, size_t count)
@@ -105,7 +111,8 @@ struct gemm gemm_columns(const struct gemm *g, size_t first, size_t count)
 
 size_t gemm_run(const struct gemm *call)
 {
-	struct gemm g = *call;
+	const struct gemm g = *call;
+	struct finish f = {.g = &g};
 	struct product q = {
 		.a = {g.a, g.m, g.transposed_a ? g.lda : 1, g.transposed_a ? 1 : g.lda},
 		.b = {g.b, g.n, g.transposed_b ? 1 : g.ldb, g.transposed_b ? g.ldb : 1},
@@ -113,11 +120,13 @@ size_t gemm_run(const struct gemm *call)
 	const bool twice = g.bytes == sizeof(double);
 	size_t done = 0;
 	if (twice ? gpu64_begin(&q) : gpu_begin(&q)) {
-		done = twice ? run_double(&g, &q) : run_single(&g, &q);
+		done = twice ? run_double(&f, &q) : run_single(&f, &q);
 		gpu_end();
 	}
 	atomic_fetch_add(done == g.n ? &offloaded : &failed, 1);
 	say(2, "%zu x %zu x %zu: %zu of %zu columns on the GPU", g.m, g.n, g.k, done, g.n);
+	feclearexcept(FE_ALL_EXCEPT);
+	feraiseexcept(f.raised);
 	return done;
 }
 

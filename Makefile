@@ -13,7 +13,7 @@ GLSLANG ?= $(shell command -v glslangValidator || command -v glslang)
 FLAGS = -std=gnu17 -Wall -Wextra -Wshadow -fvisibility=hidden -fPIC -pthread -Isrc
 CORE = config threads profile gemm gpu gpu64 rule jobs device
 PLANES = 4 6 8 10 12 13 14 15 16 17 18 19 20 22 24 26 28 # variants of the shaders for DGEMM
-TESTS = compare process fault numbers errors worker load
+TESTS = compare process fault numbers errors worker load traps
 PRIVATE = $(LIBDIR)/liftblas
 
 all: build/libliftblas.so build/liftblas-calibrate

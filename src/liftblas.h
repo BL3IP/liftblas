@@ -92,6 +92,7 @@ struct gemm {
 };
 struct gemm gemm_columns(const struct gemm *, size_t first, size_t count); /* the same product for some columns of op(B) and C only */
 bool gemm_wanted(const struct gemm *);      /* is the GPU the better place? */
-size_t gemm_run(const struct gemm *);       /* number of finished columns of C, from the left. The others are untouched. */
+size_t gemm_run(const struct gemm *);       /* number of finished columns of C, from the left. The others are untouched. It clears the
+                                             * flags of floating-point exceptions and leaves only those of C = beta C + alpha T. */
 void gemm_summary(void);
 #endif

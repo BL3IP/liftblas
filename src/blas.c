@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include "liftblas.h"
 #include <dlfcn.h>
+#include <errno.h>
 #include <fenv.h>
 #include <link.h>
 #include <math.h>
@@ -145,11 +146,20 @@ static size_t try_gpu(int64_t m, int64_t n, int64_t k, int64_t lda, int64_t ldb,
 		return 0;
 	g->m = (size_t)m, g->n = (size_t)n, g->k = (size_t)k;
 	g->lda = (size_t)lda, g->ldb = (size_t)ldb, g->ldc = (size_t)ldc;
-	/* A thread that is cancelled in the middle would keep the GPU for itself for ever. */
+	/* A thread that is cancelled in the middle would keep the GPU for itself for ever. And the program may trap floating-point
+	 * exceptions, or look at their flags or at errno: it must not notice those of our own arithmetic and of the driver. The exceptions
+	 * of the result come last, when the GPU is free again, because a trap may never return. */
+	const int number = errno;
 	int before;
+	fenv_t program;
 	pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &before);
+	feholdexcept(&program);
 	const size_t done = gemm_wanted(g) ? gemm_run(g) : 0;
+	const int raised = done ? fetestexcept(FE_ALL_EXCEPT) : 0;
+	fesetenv(&program);
+	errno = number;
 	pthread_setcancelstate(before, NULL);
+	feraiseexcept(raised);
 	return done;
 }
 

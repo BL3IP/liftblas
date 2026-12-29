@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 #define _GNU_SOURCE
 #include "liftblas.h"
+#include <fenv.h>
 #include <locale.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -57,6 +58,8 @@ static enum mode chosen_mode(void)
 
 static void read_all(void)
 {
+	fenv_t program; /* reading 0.1 raises "inexact", which the program must not notice */
+	feholdexcept(&program);
 	settings = (struct config){
 		.mode = chosen_mode(),
 		.verbose = (int)number("LIFTBLAS_VERBOSE", 0, 0, 2),
@@ -65,6 +68,7 @@ static void read_all(void)
 		.min_size = number("LIFTBLAS_MIN_SIZE", 0, 0, 1e9),
 		.profile = variable("LIFTBLAS_PROFILE"),
 	};
+	fesetenv(&program);
 }
 
 const struct config *config(void)

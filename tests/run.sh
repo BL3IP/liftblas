@@ -57,6 +57,15 @@ with LIFTBLAS=force OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 $programs/process >
 cat "$out/process"
 
 [ -n "$device" ] || exit $bad
+# traps NAME VARIABLE=...: with traps a mistake ends the program, which must not happen while a real GPU works. So the flags come first.
+traps() {
+	name=$1; shift
+	with "$@" $programs/traps "$cpu" flags > "$out/traps" 2>&1 && with "$@" $programs/traps "$cpu" on >> "$out/traps" 2>&1; result $? "$name"
+	grep -E "WRONG|SKIPPED" "$out/traps"
+}
+traps "floating-point exceptions: only those of the result" LIFTBLAS=force
+traps "the same with $small MiB of GPU memory" LIFTBLAS=force LIFTBLAS_MAX_MEMORY=$small
+traps "the same with LIFTBLAS=auto" LIFTBLAS=auto LIFTBLAS_PROFILE=/nonexistent LIFTBLAS_MIN_SIZE=0.1
 if [ $precision = double ]; then
 	for way in "1 1024" "3 1024" "8 1024" "1 12" "8 12"; do # threads of the CPU, MiB of GPU memory
 		with LIFTBLAS=force OPENBLAS_NUM_THREADS=${way% *} OMP_NUM_THREADS=${way% *} LIFTBLAS_MAX_MEMORY=${way#* } $programs/compare 9
