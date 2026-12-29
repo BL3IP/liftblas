@@ -93,7 +93,8 @@ static int wrong(c_gemm *cpu, const struct test *t, int before, int traps)
 {
 	real *a = matrix(t->a, t->m, t->k), *b = matrix(t->b, t->k, t->n), *c = matrix(ONE, t->m, t->n);
 	feclearexcept(FE_ALL_EXCEPT);
-	const int allowed = before | t->expected | (t->a == WHOLE ? 0 : FE_INEXACT) | raised_by(cpu, t, a, b, c);
+	const int of_cpu = raised_by(cpu, t, a, b, c), allowed = before | t->expected | (t->a == WHOLE ? 0 : FE_INEXACT) | of_cpu;
+	traps &= ~of_cpu; /* the CPU library may do our product too */
 	for (size_t i = 0; i < (size_t)t->m * (size_t)t->n; i++)
 		c[i] = 1;
 	feclearexcept(FE_ALL_EXCEPT);

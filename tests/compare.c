@@ -4,6 +4,7 @@
 #include "real.h"
 #include <locale.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@ enum { ROW = 101, COLUMN = 102, PLAIN = 111, TRANSPOSED = 112, CONJUGATED = 113 
 
 static uint64_t state = 88172645463325252u;
 static unsigned long checks, failures, bits;
+static bool special; /* A or B may hold NaN or Inf: the CPU library does such a product in DGEMM */
 
 static uint64_t next(void) { state ^= state << 13; state ^= state >> 7; return state ^= state << 17; }
 static int between(int low, int high) { return low + (int)(next() % (uint64_t)(high - low + 1)); }
@@ -71,7 +73,7 @@ static void check(const struct call *q, const real *a, const real *b, const real
 			const double old = q->beta == 0 ? 0 : (double)q->beta * c0[where], want = (q->alpha == 0 ? 0 : q->alpha * sum) + old;
 			const double bound = (q->k + 4) * (double)REAL_EPSILON * (fabs(q->alpha) * magnitude + fabs(old)) + (q->k + 4) * (double)REAL_MIN;
 			inside[where] = 1;
-			if (isfinite(want)) {
+			if (isfinite(want) && !special) {
 				unsigned long word = 0;
 				memcpy(&word, &c[where], sizeof(real));
 				bits = (bits ^ word) * 0x9E3779B97F4A7C15u;
@@ -122,6 +124,7 @@ static void one(struct call q, enum kind kind)
 	const int by_row = q.order == ROW, ta = q.ta != PLAIN, tb = q.tb != PLAIN, gap = between(0, 3) ? between(0, 9) : 0;
 	if (kind == SAME_INPUT)
 		q.k = q.m = q.n;
+	special = kind == SPECIAL;
 	const int rows_a = ta ? q.k : q.m, columns_a = ta ? q.m : q.k, rows_b = tb ? q.n : q.k, columns_b = tb ? q.k : q.n;
 	q.lda = (by_row ? columns_a : rows_a) + gap + 1, q.ldb = (by_row ? columns_b : rows_b) + between(1, 9);
 	q.ldc = (by_row ? q.n : q.m) + between(1, 9);
@@ -223,7 +226,7 @@ int main(int argc, char **argv)
 	one((struct call){.order = COLUMN, .ta = PLAIN, .tb = PLAIN, .m = 1500, .n = 1400, .k = 30, .alpha = 1, .beta = 0, .what = "many threads"}, NORMAL);
 	one((struct call){.order = ROW, .ta = PLAIN, .tb = TRANSPOSED, .m = 1500, .n = 1400, .k = 20, .alpha = -0.7, .beta = 1, .what = "many threads"}, NORMAL);
 	read_only_input();
-	printf("bits of all finite results: %016lx\n", bits);
+	printf("bits of all finite results, without products with NaN or Inf: %016lx\n", bits);
 	printf("%lu checks, %lu failed\n", checks, failures);
 	return failures != 0;
 }

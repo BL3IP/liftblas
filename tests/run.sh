@@ -46,9 +46,10 @@ $programs/errors > "$out/errors.cpu" 2>&1
 with LIFTBLAS=force $programs/errors > "$out/errors.gpu" 2>&1
 check "wrong arguments: same messages and results as the CPU library" cmp "$out/errors.cpu" "$out/errors.gpu"
 
-# Only subnormal numbers, the sign of zero and other rounding modes may differ (see the README), and for DGEMM nothing.
+# Only subnormal numbers, the sign of zero and other rounding modes may differ (see the README), and for DGEMM nothing. What
+# "differs" means where CPU libraries do not agree either: see numbers.c.
 cpu=$(ldd $programs/numbers | awk '/blas/ {print $3; exit}')
-with LIFTBLAS=force $programs/numbers "$cpu" > "$out/numbers"; result $? "special numbers"
+with LIFTBLAS=force $programs/numbers "$cpu" ${device:+gpu} > "$out/numbers"; result $? "special numbers"
 cat "$out/numbers"
 if [ $precision = double ]; then allowed=nothing; else allowed="subnormal|minus zero|rounding"; fi
 ! grep differs "$out/numbers" | grep -vE "$allowed"; result $? "differences: $allowed"

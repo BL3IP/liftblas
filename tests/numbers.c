@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* numbers LIBRARY: where do results differ from the CPU library, apart from rounding? Subnormal numbers, signed zero, Inf and NaN,
+/* numbers LIBRARY [gpu]: where do results differ from the CPU library, apart from rounding? Subnormal numbers, signed zero, Inf and NaN,
  * and alpha with sums that leave the range. LIBRARY is called directly, the plain name goes through LiftBLAS (LIFTBLAS=force).
- * It only reports: the differences belong into the README, they are not errors. */
+ * It only reports: the differences belong into the README, run.sh decides which are errors.
+ * CPU libraries do not agree either, and OpenBLAS not with itself on two processors: a 0 can have a minus sign, and alpha can come before
+ * the sum, which matters if the sum alone is too large or too small. With "gpu", which says that the GPU does the products, a result is
+ * therefore compared with alpha (a b) + beta c, calculated here. In DGEMM it must be exactly that. */
 #include "real.h"
 #include <dlfcn.h>
 #include <fenv.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,9 +23,9 @@ struct test { const char *what; real a, b, alpha, beta, c; int rounding; real sm
 
 /* A = a I, B = b everywhere: each element of C is one product a * b and 63 products 0 * b.
  * With small: each row of A is a, small, -a and zeros, so the CPU library loses all of the sum. */
-static real result(c_gemm *f, const struct test *t)
+static void product(c_gemm *f, const struct test *t, real *c)
 {
-	static real a[N * N], b[N * N], c[N * N];
+	static real a[N * N], b[N * N];
 	for (int i = 0; i < N * N; i++)
 		a[i] = i % (N + 1) ? 0 : t->a, b[i] = t->b, c[i] = t->c;
 	for (int i = 0; i < N * N && t->small != 0; i++)
@@ -29,10 +33,23 @@ static real result(c_gemm *f, const struct test *t)
 	fesetround(t->rounding);
 	f(102, 111, 111, N, N, N, t->alpha, a, N, b, N, t->beta, c, N);
 	fesetround(FE_TONEAREST);
-	for (int i = 1; i < N * N; i++)
-		if (memcmp(&c[i], &c[0], sizeof(real)))
-			printf("  (elements of one result differ: %g %g)\n", c[0], c[i]), i = N * N;
-	return c[0];
+}
+
+static bool same(real x, real y) { return !memcmp(&x, &y, sizeof(real)) || (isnan(x) && isnan(y)); }
+
+/* What the GPU should give. NAN: not known, or DGEMM leaves it to the CPU library */
+static real expected(const struct test *t)
+{
+	const real ab = t->a * t->b, c = t->beta == 0 ? t->alpha * ab + 0 : t->beta * t->c + t->alpha * ab;
+	return t->rounding != FE_TONEAREST || t->small != 0 || (sizeof(real) == sizeof(double) && !isfinite(c)) ? NAN : c;
+}
+
+/* x: of the CPU library, y: of LiftBLAS */
+static bool differs(real x, real y, real want)
+{
+	if (sizeof(real) == sizeof(double) && !isnan(want))
+		return !same(y, want);
+	return !same(x, y) && (isnan(want) || !same(y, want));
 }
 
 int main(int argc, char **argv)
@@ -67,14 +84,22 @@ int main(int argc, char **argv)
 		{"rounding downward", (real)1 / 3, (real)1 / 3, 1, 0, 0, FE_DOWNWARD, 0},
 		{"rounding toward zero", (real)1 / 3, (real)1 / 3, 1, 0, 0, FE_TOWARDZERO, 0},
 	};
-	void *library = argc == 2 ? dlopen(argv[1], RTLD_NOW) : NULL;
+	void *library = argc > 1 ? dlopen(argv[1], RTLD_NOW) : NULL;
 	c_gemm *cpu = library ? (c_gemm *)dlsym(library, TEXT(C_GEMM)) : NULL;
-	if (!cpu)
-		return puts("numbers LIBRARY"), 2;
+	const bool gpu = argc == 3 && !strcmp(argv[2], "gpu");
+	if (!cpu || argc != 2 + gpu)
+		return puts("numbers LIBRARY [gpu]"), 2;
 	printf("%-42s %15s %15s\n", "", "CPU library", "LiftBLAS");
 	for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
-		const real x = result(cpu, &tests[i]), y = result(C_GEMM, &tests[i]);
-		printf("%-42s %15.8g %15.8g%s\n", tests[i].what, x, y, !memcmp(&x, &y, sizeof(real)) || (isnan(x) && isnan(y)) ? "" : "  differs");
+		static real x[N * N], y[N * N];
+		const real want = gpu ? expected(&tests[i]) : NAN;
+		int e = 0; /* the first element that differs, or the first one */
+		product(cpu, &tests[i], x), product(C_GEMM, &tests[i], y);
+		while (e < N * N && !differs(x[e], y[e], want))
+			e++;
+		const bool bad = e < N * N;
+		e = bad ? e : 0;
+		printf("%-42s %15.8g %15.8g%s\n", tests[i].what, x[e], y[e], bad ? "  differs" : same(x[e], y[e]) ? "" : "  right, but not as the CPU library");
 	}
 	return 0;
 }

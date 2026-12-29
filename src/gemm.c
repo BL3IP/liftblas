@@ -35,9 +35,9 @@ bool gemm_wanted(const struct gemm *g)
 
 struct finish { const struct gemm *g; const void *t; size_t ldt, first; int raised; };
 
-/* C = beta C + alpha T. With beta 0, C is not read: it may hold NaN or nothing at all. DGEMM adds to 0 then, as CPU libraries do: so a
- * result of 0 has no minus sign. SGEMM keeps the sign that the GPU gave it. Do not just copy T when alpha is 1: some drivers keep
- * subnormal numbers, and only arithmetic flushes them to zero if the program wants that. */
+/* C = beta C + alpha T. With beta 0, C is not read: it may hold NaN or nothing at all. DGEMM adds to 0 then, so that a result of 0 never
+ * has a minus sign: CPU libraries differ in that. SGEMM keeps the sign that the GPU gave it. Do not just copy T when alpha is 1: some
+ * drivers keep subnormal numbers, and only arithmetic flushes them to zero if the program wants that. */
 #define FINISH(name, real) \
 	static void name(void *context, size_t begin, size_t end) \
 	{ \
