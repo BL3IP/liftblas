@@ -24,7 +24,8 @@ bool gemm_wanted(const struct gemm *g)
 		return false;
 	if (c->mode == MODE_FORCE)
 		return gpu_start();
-	const double saving = profile_saving(profile(), (double)g->m, (double)g->n, (double)g->k);
+	const struct rates *r = g->bytes == sizeof(double) ? &profile()->twice : &profile()->single;
+	const double saving = profile_saving(r, (double)g->bytes, (double)g->m, (double)g->n, (double)g->k);
 	if (!(saving > 0) || (!atomic_load(&fits) && !worth_starting(saving)) || !gpu_start())
 		return false;
 	if (!atomic_load(&fits))
@@ -32,57 +33,91 @@ bool gemm_wanted(const struct gemm *g)
 	return atomic_load(&fits) > 0;
 }
 
-struct finish {
-	const float *t;
-	float *c;
-	size_t rows, ldt, ldc;
-	float alpha, beta;
-};
+struct finish { const struct gemm *g; const void *t; size_t ldt, first; };
 
-/* C = beta C + alpha T. With beta 0, C is not read: it may hold NaN or nothing at all. */
-static void finish_columns(void *context, size_t begin, size_t end)
-{
-	const struct finish *f = context;
-	for (size_t j = begin; j < end; j++) {
-		const float *restrict t = f->t + j * f->ldt;
-		float *restrict c = f->c + j * f->ldc;
-		if (f->beta == 0 && f->alpha == 1)
-			memcpy(c, t, f->rows * sizeof(float));
-		else if (f->beta == 0)
-			for (size_t i = 0; i < f->rows; i++)
-				c[i] = f->alpha * t[i];
-		else
-			for (size_t i = 0; i < f->rows; i++)
-				c[i] = f->beta * c[i] + f->alpha * t[i];
+/* C = beta C + alpha T. With beta 0, C is not read: it may hold NaN or nothing at all. DGEMM adds to 0 then, as CPU libraries do: so a
+ * result of 0 has no minus sign. SGEMM keeps the sign that the GPU gave it. */
+#define FINISH(name, real) \
+	static void name(void *context, size_t begin, size_t end) \
+	{ \
+		const struct finish *f = context; \
+		const real alpha = (real)f->g->alpha, beta = (real)f->g->beta; \
+		for (size_t j = begin; j < end; j++) { \
+			const real *restrict t = (const real *)f->t + j * f->ldt; \
+			real *restrict c = (real *)f->g->c + (f->first + j) * f->g->ldc; \
+			if (beta == 0 && alpha == 1 && sizeof(real) == sizeof(float)) \
+				memcpy(c, t, f->g->m * sizeof(real)); \
+			else if (beta == 0) \
+				for (size_t i = 0; i < f->g->m; i++) \
+					c[i] = sizeof(real) == sizeof(float) ? alpha * t[i] : alpha * t[i] + 0; \
+			else \
+				for (size_t i = 0; i < f->g->m; i++) \
+					c[i] = beta * c[i] + alpha * t[i]; \
+		} \
 	}
-}
+FINISH(finish_single, float)
+FINISH(finish_double, double)
 
 /* C is written only after the GPU has finished a block of whole columns. If a later block fails, the CPU does the
  * columns that are left: A and B are unchanged, and so is every column that is not finished. */
-size_t gemm_run(const struct gemm *g)
+static size_t run_single(const struct gemm *g, const struct product *q)
 {
-	struct product q = {
-		.a = {g->a, g->m, g->transposed_a ? g->lda : 1, g->transposed_a ? 1 : g->lda},
-		.b = {g->b, g->n, g->transposed_b ? 1 : g->ldb, g->transposed_b ? g->ldb : 1},
-		.depth = g->k, .bytes = sizeof(float)};
+	const size_t block = gpu_columns(q);
 	size_t done = 0, ld;
-	if (!gpu_begin(&q)) {
-		atomic_fetch_add(&failed, 1);
-		return 0;
-	}
-	const size_t block = gpu_columns(&q);
 	while (block && done < g->n) {
 		const size_t columns = g->n - done < block ? g->n - done : block;
-		const float *t = gpu_multiply(&q, done, columns, &ld);
+		const float *t = gpu_multiply(q, done, columns, &ld);
 		if (!t)
 			break;
-		struct finish f = {t, g->c + done * g->ldc, g->m, ld, g->ldc, g->alpha, g->beta};
-		parallel(columns, columns * g->m * sizeof(float), finish_columns, &f);
+		struct finish f = {g, t, ld, done};
+		parallel(columns, columns * g->m * sizeof(float), finish_single, &f);
 		done += columns;
 	}
-	gpu_end();
-	atomic_fetch_add(done == g->n ? &offloaded : &failed, 1);
-	say(2, "%zu x %zu x %zu: %zu of %zu columns on the GPU", g->m, g->n, g->k, done, g->n);
+	return done;
+}
+
+static void finish_block(void *context, const double *t, size_t ld, size_t first, size_t columns)
+{
+	const struct gemm *g = context;
+	struct finish f = {g, t, ld, first};
+	parallel(columns, columns * g->m * sizeof(double), finish_double, &f);
+}
+
+/* Nothing is written before the rule has accepted the scales and the planes with which the GPU then works. They depend only on the
+ * operands: not on the memory limit, other threads, or earlier calls. */
+static size_t run_double(struct gemm *g, const struct product *q)
+{
+	const uint32_t most = config()->mode == MODE_FORCE ? MOST_PLANES : profile_planes(&profile()->twice, (double)g->m, (double)g->n, (double)g->k);
+	const struct facts *facts = gpu64_scan(q);
+	const uint32_t planes = facts ? rule_planes(facts, g->m, g->n, g->k, most, gpu64_scales()) : 0;
+	say(2, planes ? "%u planes" : "NaN, infinity or numbers of very different size: the CPU is better for them", planes);
+	return planes ? gpu64_multiply(q, planes, finish_block, g) : 0;
+}
+
+struct gemm gemm_columns(const struct gemm *g, size_t first, size_t count)
+{
+	struct gemm part = *g;
+	part.b = (const char *)g->b + first * (g->transposed_b ? 1 : g->ldb) * g->bytes;
+	part.c = (char *)g->c + first * g->ldc * g->bytes;
+	part.n = count;
+	return part;
+}
+
+size_t gemm_run(const struct gemm *call)
+{
+	struct gemm g = *call;
+	struct product q = {
+		.a = {g.a, g.m, g.transposed_a ? g.lda : 1, g.transposed_a ? 1 : g.lda},
+		.b = {g.b, g.n, g.transposed_b ? 1 : g.ldb, g.transposed_b ? g.ldb : 1},
+		.depth = g.k, .bytes = g.bytes};
+	const bool twice = g.bytes == sizeof(double);
+	size_t done = 0;
+	if (twice ? gpu64_begin(&q) : gpu_begin(&q)) {
+		done = twice ? run_double(&g, &q) : run_single(&g, &q);
+		gpu_end();
+	}
+	atomic_fetch_add(done == g.n ? &offloaded : &failed, 1);
+	say(2, "%zu x %zu x %zu: %zu of %zu columns on the GPU", g.m, g.n, g.k, done, g.n);
 	return done;
 }
 

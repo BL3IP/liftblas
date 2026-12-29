@@ -24,21 +24,26 @@ double read_number(const char *text, char **end); /* with a decimal point, whate
 void say(int level, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 /* profile.c: what the CPU and the GPU need for a product, and so which one gets it */
-struct profile {
-	char device[256];     /* name and driver version of the GPU it was measured on */
+struct rates {
 	double cpu_rate;      /* flop/s of the CPU library */
 	double gpu_rate;      /* flop/s of the GPU on packed operands */
 	double call_cost;     /* s per call */
 	double in_cost;       /* s per byte of A and B */
 	double out_cost;      /* s per byte of C */
-	double start_cost;    /* s for the first use of the GPU in a process */
 	double margin;        /* by this factor the GPU must win */
 };
+struct profile {
+	char device[256];     /* name and driver version of the GPU it was measured on */
+	double start_cost;    /* s for the first use of the GPU in a process */
+	struct rates single, twice; /* SGEMM, and DGEMM with USUAL_PLANES planes. cpu_rate 0: not measured, the CPU does them all */
+};
+enum { USUAL_PLANES = 16 };
 const struct profile *profile(void);
 bool profile_fits(const char *device);      /* called once the GPU is known */
 bool profile_path(char *path, size_t size); /* where the file is or should be */
-double profile_gpu_time(const struct profile *, double m, double n, double k); /* s */
-double profile_saving(const struct profile *, double m, double n, double k); /* s, negative if the CPU is the better place */
+double profile_gpu_time(const struct rates *, double bytes, double m, double n, double k); /* s, for numbers of so many bytes */
+double profile_saving(const struct rates *, double bytes, double m, double n, double k);   /* s, negative if the CPU is the better place */
+uint32_t profile_planes(const struct rates *, double m, double n, double k);               /* the most with which DGEMM still wins */
 
 /* threads.c: work on the caller's thread and helpers that live only for this call */
 void parallel(size_t count, size_t bytes, void (*work)(void *context, size_t begin, size_t end), void *context);
@@ -77,14 +82,15 @@ size_t gpu64_multiply(const struct product *, uint32_t planes, finish_function *
  * 2 * 2^-53 |A| |B|. 0: the CPU must do the product. */
 uint32_t rule_planes(const struct facts *, size_t rows, size_t columns, size_t depth, uint32_t most, int32_t *scales);
 
-/* gemm.c: C = alpha op(A) op(B) + beta C, column-major */
+/* gemm.c: C = alpha op(A) op(B) + beta C, column-major. bytes: of one number, 4 for SGEMM and 8 for DGEMM. */
 struct gemm {
 	bool transposed_a, transposed_b;
-	size_t m, n, k, lda, ldb, ldc;
-	float alpha, beta;
-	const float *a, *b;
-	float *c;
+	size_t bytes, m, n, k, lda, ldb, ldc;
+	double alpha, beta;
+	const void *a, *b;
+	void *c;
 };
+struct gemm gemm_columns(const struct gemm *, size_t first, size_t count); /* the same product for some columns of op(B) and C only */
 bool gemm_wanted(const struct gemm *);      /* is the GPU the better place? */
 size_t gemm_run(const struct gemm *);       /* number of finished columns of C, from the left. The others are untouched. */
 void gemm_summary(void);

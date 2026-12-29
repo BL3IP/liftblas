@@ -4,6 +4,7 @@
  * The numbers come from liftblas-calibrate on this computer, or from the table below for GPUs that were measured before. */
 #define _GNU_SOURCE
 #include "liftblas.h"
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +12,8 @@
 
 /* Measured against the fastest CPU library that we had. The start is the slowest one seen, 9 to 68 ms. */
 static const struct profile measured[] = {
-	{.device = "Apple M5 Max", .cpu_rate = 2.825e12, .gpu_rate = 13.98e12, .call_cost = 181e-6, .in_cost = 12.55e-12, .out_cost = 12.02e-12, .start_cost = 0.07, .margin = 1.56},
+	{.device = "Apple M5 Max", .start_cost = 0.07,
+	 .single = {.cpu_rate = 2.825e12, .gpu_rate = 13.98e12, .call_cost = 181e-6, .in_cost = 12.55e-12, .out_cost = 12.02e-12, .margin = 1.56}},
 };
 static struct profile active;
 static bool from_file;
@@ -27,10 +29,26 @@ bool profile_path(char *path, size_t size)
 	return home && (size_t)snprintf(path, size, "%s/.cache/liftblas/profile", home) < size;
 }
 
-static bool sensible(const struct profile *p)
+static bool sensible(const struct rates *r)
 {
-	return p->device[0] && p->cpu_rate > 1e6 && p->cpu_rate < 1e18 && p->gpu_rate > 1e6 && p->gpu_rate < 1e18 && p->call_cost >= 0 &&
-	       p->in_cost >= 0 && p->out_cost >= 0 && p->start_cost >= 0 && p->margin >= 1;
+	return r->cpu_rate > 1e6 && r->cpu_rate < 1e18 && r->gpu_rate > 1e6 && r->gpu_rate < 1e18 && r->call_cost >= 0 && r->in_cost >= 0 &&
+	       r->out_cost >= 0 && r->margin >= 1;
+}
+
+/* A line "name = value". The numbers for DGEMM have the same names as those for SGEMM, with double_ in front. */
+static void read_line(struct profile *p, const char *name, const char *value)
+{
+	const bool twice = !strncmp(name, "double_", 7);
+	struct rates *r = twice ? &p->twice : &p->single;
+	const struct { const char *name; double *to; } numbers[] = {{"cpu_rate", &r->cpu_rate}, {"gpu_rate", &r->gpu_rate}, {"call_cost", &r->call_cost},
+		{"in_cost", &r->in_cost}, {"out_cost", &r->out_cost}, {"margin", &r->margin}};
+	if (!strcmp(name, "device"))
+		snprintf(p->device, sizeof(p->device), "%s", value);
+	if (!strcmp(name, "start_cost"))
+		p->start_cost = read_number(value, NULL);
+	for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++)
+		if (!strcmp(name + (twice ? 7 : 0), numbers[i].name))
+			*numbers[i].to = read_number(value, NULL);
 }
 
 static bool read_file(struct profile *p)
@@ -40,21 +58,16 @@ static bool read_file(struct profile *p)
 	if (!file)
 		return false;
 	*p = (struct profile){0};
-	const struct { const char *name; double *to; } numbers[] = {{"cpu_rate", &p->cpu_rate}, {"gpu_rate", &p->gpu_rate},
-		{"call_cost", &p->call_cost}, {"in_cost", &p->in_cost}, {"out_cost", &p->out_cost}, {"start_cost", &p->start_cost}, {"margin", &p->margin}};
-	while (fgets(line, sizeof(line), file)) {
-		if (line[0] == '#' || sscanf(line, " %31[a-z_] = %255[^\n]", name, value) != 2)
-			continue;
-		if (!strcmp(name, "device"))
-			snprintf(p->device, sizeof(p->device), "%s", value);
-		for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++)
-			if (!strcmp(name, numbers[i].name))
-				*numbers[i].to = read_number(value, NULL);
-	}
+	while (fgets(line, sizeof(line), file))
+		if (line[0] != '#' && sscanf(line, " %31[a-z_] = %255[^\n]", name, value) == 2)
+			read_line(p, name, value);
 	fclose(file);
-	if (!sensible(p))
+	if (!sensible(&p->twice))
+		p->twice = (struct rates){0}; /* such as a file from version 0.1 */
+	const bool usable = p->device[0] && p->start_cost >= 0 && sensible(&p->single);
+	if (!usable)
 		say(1, "%s is not a usable profile", path);
-	return sensible(p);
+	return usable;
 }
 
 static void load(void)
@@ -79,12 +92,20 @@ bool profile_fits(const char *device)
 	return fits;
 }
 
-double profile_gpu_time(const struct profile *p, double m, double n, double k)
+double profile_gpu_time(const struct rates *r, double bytes, double m, double n, double k)
 {
-	return p->call_cost + 4 * (m + n) * k * p->in_cost + 4 * m * n * p->out_cost + 2 * m * n * k / p->gpu_rate;
+	return r->call_cost + bytes * (m + n) * k * r->in_cost + bytes * m * n * r->out_cost + 2 * m * n * k / r->gpu_rate;
 }
 
-double profile_saving(const struct profile *p, double m, double n, double k)
+double profile_saving(const struct rates *r, double bytes, double m, double n, double k)
 {
-	return 2 * m * n * k / p->cpu_rate - p->margin * profile_gpu_time(p, m, n, k);
+	return r->cpu_rate > 0 ? 2 * m * n * k / r->cpu_rate - r->margin * profile_gpu_time(r, bytes, m, n, k) : -1;
+}
+
+/* Each step of DGEMM on the GPU takes as much time as there are planes. */
+uint32_t profile_planes(const struct rates *r, double m, double n, double k)
+{
+	const double allowed = 2 * m * n * k / r->cpu_rate / r->margin - r->call_cost, usual = profile_gpu_time(r, 8, m, n, k) - r->call_cost;
+	const double planes = floor(USUAL_PLANES * allowed / usual);
+	return planes > MOST_PLANES ? MOST_PLANES : planes > 0 ? (uint32_t)planes : 0;
 }
