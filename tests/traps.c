@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
-/* traps LIBRARY flags|on|flush: programs may look at the floating-point exceptions, or be stopped by them (feenableexcept, gfortran -ffpe-trap).
+/* traps LIBRARY flags|on|jump|flush: programs may look at the floating-point exceptions, or be stopped by them (feenableexcept, gfortran -ffpe-trap).
  * flags: a product with all numbers in range raises no overflow, invalid, division by zero or underflow, and nothing at all if it is
  *        exact, unless LIBRARY does so when it is called directly. What was raised before stays, and an overflow of alpha T is reported.
  *        errno stays as it was.
  * on:    the same with these traps switched on, before Vulkan starts. A mistake ends the program: on a real GPU only after "flags".
+ * jump:  the program leaves the handler of a trap with a jump. Only for products on the GPU: a CPU library may trap in a thread of its own.
  * flush: "flags" in a program that flushes subnormal numbers to zero (-ffast-math). The setting stays, and only the last step, C = beta C +
  *        alpha T, follows it: the bits are those of a program without it, with 0 for each subnormal result. */
 #define _GNU_SOURCE
@@ -144,7 +145,7 @@ static int wrong_flushed(int m, int n, int k, real alpha)
 static sigjmp_buf after_trap;
 static void trapped(int signal) { (void)signal; siglongjmp(after_trap, 1); }
 
-/* A program may leave the handler of a trap with a jump. The GPU must be free then: run.sh looks whether it did the next one. */
+/* The GPU must be free after the jump: run.sh looks whether it did the next product. */
 static int wrong_after_trap(c_gemm *cpu, const struct test *overflow, const struct test *next)
 {
 	real *a = matrix(overflow->a, overflow->m, overflow->k), *b = matrix(overflow->b, overflow->k, overflow->n), *c = matrix(ONE, overflow->m, overflow->n);
@@ -186,11 +187,12 @@ int main(int argc, char **argv)
 	static const struct test overflow = {"alpha T overflows", 160, 160, 160, ONE, ONE, ONLY(FLT_MAX, DBL_MAX) / 2, 0, FE_OVERFLOW | FE_INEXACT};
 	void *library = argc == 3 ? dlopen(argv[1], RTLD_NOW) : NULL;
 	c_gemm *cpu = library ? (c_gemm *)dlsym(library, TEXT(C_GEMM)) : NULL;
-	const int on = argc == 3 && !strcmp(argv[2], "on") ? SERIOUS : 0;
+	const bool jump = argc == 3 && !strcmp(argv[2], "jump");
+	const int on = argc == 3 && (jump || !strcmp(argv[2], "on")) ? SERIOUS : 0;
 	const bool flush = argc == 3 && !strcmp(argv[2], "flush");
 	int bad = 0;
 	if (!cpu || (!on && !flush && strcmp(argv[2], "flags")))
-		return puts("traps LIBRARY flags|on|flush"), 2;
+		return puts("traps LIBRARY flags|on|jump|flush"), 2;
 	if (on && (feenableexcept(on) == -1 || fegetexcept() != on))
 		return puts("SKIPPED: this processor has no floating-point traps"), 0;
 	fedisableexcept(FE_ALL_EXCEPT);
@@ -200,11 +202,11 @@ int main(int argc, char **argv)
 			return puts("SKIPPED: this processor cannot flush subnormal numbers"), 0;
 		bad += wrong_flushed(160, 160, 160, 1) + wrong_flushed(1100, 1000, 40, ONLY(0x1p-30f, 0x1p-30)); /* the first product starts Vulkan */
 	}
-	for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++)
+	for (size_t i = 0; !jump && i < sizeof(tests) / sizeof(tests[0]); i++)
 		bad += wrong(cpu, &tests[i], 0, on);
-	if (on)
+	if (jump)
 		bad += wrong_after_trap(cpu, &overflow, &tests[0]);
-	else
+	else if (!on)
 		bad += wrong(cpu, &tests[0], FE_DIVBYZERO, 0) + wrong(cpu, &overflow, 0, 0);
 	printf("%d wrong\n", bad);
 	return bad != 0;

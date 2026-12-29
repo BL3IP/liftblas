@@ -66,8 +66,8 @@ traps() {
 # With 512 bits lavapipe has 16 lanes and matrices of 16 x 16, which DGEMM cannot use. Other drivers do not know this variable.
 check "a GPU with other lanes" with LP_NATIVE_VECTOR_WIDTH=512 LIFTBLAS=force $programs/compare 10
 traps "floating-point exceptions: only those of the result" LIFTBLAS=force
-for way in on flush; do
-	with LIFTBLAS=force LIFTBLAS_VERBOSE=1 $programs/traps "$cpu" $way > "$out/way" 2>&1; result $? "a program that $([ $way = on ] && echo "jumps out of a trap" || echo "flushes subnormal numbers to zero")"
+for way in jump flush; do
+	with LIFTBLAS=force LIFTBLAS_VERBOSE=1 $programs/traps "$cpu" $way > "$out/way" 2>&1; result $? "a program that $([ $way = jump ] && echo "jumps out of a trap" || echo "flushes subnormal numbers to zero")"
 	grep -E "WRONG|SKIPPED|self test" "$out/way"
 	grep -qE "SKIPPED|, 0 came back to the CPU" "$out/way"; result $? "the GPU did all of its products"
 done
