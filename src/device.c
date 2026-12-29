@@ -38,19 +38,44 @@ static VkInstance create_instance(PFN_vkGetInstanceProcAddr *get)
 	return instance;
 }
 
-/* Finds the size of an FP32 product that one subgroup can do. */
+static bool has_extension(VkPhysicalDevice physical, const char *name)
+{
+	static VkExtensionProperties list[1024];
+	uint32_t count = 1024;
+	if (vkEnumerateDeviceExtensionProperties(physical, NULL, &count, list) < 0)
+		return false;
+	for (uint32_t i = 0; i < count; i++)
+		if (!strcmp(list[i].extensionName, name))
+			return true;
+	return false;
+}
+
+/* 8-bit numbers without a sign, 32-bit sums. Each lane must hold 4, 8 or 16 of the elements: the panels are made for that. */
+static uint32_t exact_size(const VkCooperativeMatrixPropertiesKHR *s, uint32_t lanes)
+{
+	const VkComponentTypeKHR u8 = VK_COMPONENT_TYPE_UINT8_KHR, u32 = VK_COMPONENT_TYPE_UINT32_KHR;
+	const uint32_t size = s->MSize, held = size * size / lanes;
+	if (s->AType != u8 || s->BType != u8 || s->CType != u32 || s->ResultType != u32 || s->NSize != size || s->KSize != size)
+		return 0;
+	return (size == 8 || size == 16) && held * lanes == size * size && (held == 4 || held == 8 || held == 16) ? size : 0;
+}
+
+/* Finds the sizes of the products that one subgroup can do. */
 static bool find_shape(PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR get, struct device *d)
 {
-	if (PLAIN) {
-		d->m = d->n = d->k = 8, d->height = d->width = TILE;
-		return true;
-	}
 	VkCooperativeMatrixPropertiesKHR shapes[MOST_SHAPES];
 	uint32_t count = MOST_SHAPES;
 	for (uint32_t i = 0; i < MOST_SHAPES; i++)
 		shapes[i] = (VkCooperativeMatrixPropertiesKHR){.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR};
-	if (!get || get(d->physical, &count, shapes) < 0)
-		return false;
+	d->exact = 0;
+	if (!has_extension(d->physical, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) || !get || get(d->physical, &count, shapes) < 0)
+		count = 0;
+	for (uint32_t i = 0; i < count && !d->exact; i++)
+		d->exact = shapes[i].scope == VK_SCOPE_SUBGROUP_KHR ? exact_size(&shapes[i], d->subgroup) : 0;
+	if (PLAIN) {
+		d->m = d->n = d->k = 8, d->height = d->width = TILE;
+		return true;
+	}
 	for (uint32_t i = 0; i < count; i++) {
 		const VkCooperativeMatrixPropertiesKHR *s = &shapes[i];
 		const VkComponentTypeKHR f32 = VK_COMPONENT_TYPE_FLOAT32_KHR;
@@ -65,25 +90,16 @@ static bool find_shape(PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR get
 	return false;
 }
 
-static bool has_extension(VkPhysicalDevice physical, const char *name)
-{
-	static VkExtensionProperties list[1024];
-	uint32_t count = 1024;
-	if (vkEnumerateDeviceExtensionProperties(physical, NULL, &count, list) < 0)
-		return false;
-	for (uint32_t i = 0; i < count; i++)
-		if (!strcmp(list[i].extensionName, name))
-			return true;
-	return false;
-}
-
-static bool has_features(VkPhysicalDevice physical)
+/* Without the features for 8-bit matrices only SGEMM can use the GPU. */
+static bool has_features(struct device *d)
 {
 	VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
 	VkPhysicalDeviceVulkan13Features v13 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = &matrix};
 	VkPhysicalDeviceVulkan12Features v12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &v13};
 	VkPhysicalDeviceFeatures2 all = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &v12};
-	vkGetPhysicalDeviceFeatures2(physical, &all);
+	vkGetPhysicalDeviceFeatures2(d->physical, &all);
+	if (!matrix.cooperativeMatrix || !v12.vulkanMemoryModel || !v12.shaderInt8 || !v12.storageBuffer8BitAccess)
+		d->exact = 0;
 	return (PLAIN || (matrix.cooperativeMatrix && v12.vulkanMemoryModel)) && v13.computeFullSubgroups && v12.bufferDeviceAddress &&
 	       all.features.shaderInt64;
 }
@@ -100,9 +116,9 @@ static bool usable(PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR shapes,
 	/* A driver that computes on the CPU can only lose. It is there for tests. */
 	if (all.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && config()->mode != MODE_FORCE)
 		return false;
-	if ((!PLAIN && !has_extension(d->physical, VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME)) || !has_features(d->physical) || !find_shape(shapes, d))
-		return false;
 	d->subgroup = v11.subgroupSize;
+	if (!find_shape(shapes, d) || !has_features(d))
+		return false;
 	d->most_memory = v11.maxMemoryAllocationSize;
 	d->most_groups = limits->maxComputeWorkGroupCount[0] < limits->maxComputeWorkGroupCount[1] ? limits->maxComputeWorkGroupCount[0]
 	                                                                                          : limits->maxComputeWorkGroupCount[1];
@@ -128,16 +144,18 @@ static bool find_family(const struct device *d, uint32_t *family)
 
 static bool create_device(struct device *d, uint32_t family)
 {
+	const bool matrices = !PLAIN || d->exact;
 	VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrix = {
 		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, .cooperativeMatrix = VK_TRUE};
 	VkPhysicalDeviceVulkan13Features v13 = {
-		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = PLAIN ? NULL : &matrix, .computeFullSubgroups = VK_TRUE};
+		.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = matrices ? &matrix : NULL, .computeFullSubgroups = VK_TRUE};
 	VkPhysicalDeviceVulkan12Features v12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-		.pNext = &v13, .bufferDeviceAddress = VK_TRUE, .vulkanMemoryModel = !PLAIN};
+		.pNext = &v13, .bufferDeviceAddress = VK_TRUE, .vulkanMemoryModel = matrices,
+		.shaderInt8 = d->exact != 0, .storageBuffer8BitAccess = d->exact != 0};
 	const VkPhysicalDeviceFeatures basic = {.shaderInt64 = VK_TRUE};
 	const char *extensions[2];
 	uint32_t count = 0;
-	if (!PLAIN)
+	if (matrices)
 		extensions[count++] = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
 	if (d->import_alignment)
 		extensions[count++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
@@ -156,10 +174,11 @@ static bool create_device(struct device *d, uint32_t family)
 	return true;
 }
 
-static bool create_pipeline(const struct device *d, VkPipeline *pipeline, const uint32_t *code, size_t size,
-                            const uint32_t *constants, uint32_t count, VkPipelineShaderStageCreateFlags flags)
+bool create_pipeline(const struct device *d, VkPipeline *pipeline, const uint32_t *code, size_t size, const uint32_t *constants,
+                     uint32_t count, bool whole_subgroups)
 {
-	VkSpecializationMapEntry entries[8];
+	const VkPipelineShaderStageCreateFlags flags = whole_subgroups ? VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT : 0;
+	VkSpecializationMapEntry entries[MOST_CONSTANTS];
 	for (uint32_t i = 0; i < count; i++)
 		entries[i] = (VkSpecializationMapEntry){i, i * 4, 4};
 	const VkSpecializationInfo special = {count, entries, count * 4, constants};
@@ -182,10 +201,9 @@ static bool create_pipelines(struct device *d)
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
 	const uint32_t shape[] = {d->subgroup, d->m, d->n, d->k, d->height / d->m, d->width / d->n};
 	return vkCreatePipelineLayout(d->handle, &layout, NULL, &d->layout) == VK_SUCCESS &&
-	       create_pipeline(d, &d->pack_rows, pack_spirv, sizeof(pack_spirv), &d->height, 1, 0) &&
-	       create_pipeline(d, &d->pack_columns, pack_spirv, sizeof(pack_spirv), &d->width, 1, 0) &&
-	       create_pipeline(d, &d->multiply, multiply_spirv, sizeof(multiply_spirv), shape, 6,
-	                       VK_PIPELINE_SHADER_STAGE_CREATE_REQUIRE_FULL_SUBGROUPS_BIT);
+	       create_pipeline(d, &d->pack_rows, pack_spirv, sizeof(pack_spirv), &d->height, 1, false) &&
+	       create_pipeline(d, &d->pack_columns, pack_spirv, sizeof(pack_spirv), &d->width, 1, false) &&
+	       create_pipeline(d, &d->multiply, multiply_spirv, sizeof(multiply_spirv), shape, 6, true);
 }
 
 static bool create_slots(struct device *d, uint32_t family)

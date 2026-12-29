@@ -75,7 +75,7 @@ static bool record_all(const struct product *q, struct plan p, size_t first_colu
 		    !barrier_between_shaders() || !multiply_block(p.rows, wide, depth, first == 0) || !barrier_between_shaders())
 			return false;
 	}
-	return barrier(VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT) && submit();
+	return barrier_to_cpu() && submit();
 }
 
 const float *gpu_multiply(const struct product *q, size_t first_column, size_t columns, size_t *ld)

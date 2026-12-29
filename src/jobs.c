@@ -25,6 +25,7 @@ struct buffer source_a, source_b;                  /* of the running call: impor
 static size_t copied;                              /* bytes of these copies, they count for the memory limit */
 static double rate, last_done, longest;
 static int open_slot = -1;
+static unsigned long jobs;                         /* submitted so far */
 
 static double now(void)
 {
@@ -99,14 +100,19 @@ static struct slot *oldest_slot(void)
 }
 
 /* In the order of submission. Otherwise a wait takes the time of older jobs for its own, and the next jobs get the wrong length. */
-bool wait_for_all(void)
+bool wait_for_job(unsigned long number)
 {
 	bool good = true;
 	const long oldest = oldest_slot() - device.slots;
-	for (int i = 0; i < SLOTS; i++)
-		good = good && wait_for(&device.slots[(oldest + i) % SLOTS]);
+	for (int i = 0; i < SLOTS && good; i++) {
+		struct slot *s = &device.slots[(oldest + i) % SLOTS];
+		good = s->number > number || wait_for(s);
+	}
 	return good;
 }
+
+unsigned long last_job(void) { return jobs; }
+bool wait_for_all(void) { return wait_for_job(jobs); }
 
 static VkCommandBuffer commands(void)
 {
@@ -134,6 +140,7 @@ bool submit(void)
 	if (vkEndCommandBuffer(s->commands) != VK_SUCCESS)
 		return false;
 	s->submitted = now();
+	s->number = ++jobs;
 	const VkResult r = vkQueueSubmit(device.queue, 1, &info, s->fence);
 	if (r == VK_ERROR_DEVICE_LOST)
 		return lost(r, "submitting");
@@ -156,7 +163,7 @@ bool dispatch(VkPipeline pipeline, const void *push, uint32_t size, size_t x, si
 	return device.slots[open_slot].flops < budget() || submit();
 }
 
-bool barrier(VkPipelineStageFlags stage, VkAccessFlags access)
+static bool barrier(VkPipelineStageFlags stage, VkAccessFlags access)
 {
 	const VkMemoryBarrier all = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER, .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = access};
 	VkCommandBuffer c = commands();
@@ -169,6 +176,8 @@ bool barrier_between_shaders(void)
 {
 	return barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
 }
+
+bool barrier_to_cpu(void) { return barrier(VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT); }
 
 /* After an error: a command buffer that is still open is dropped, the submitted ones are waited for. */
 void drop_work(void)
@@ -184,14 +193,16 @@ void drop_work(void)
 
 size_t memory_left(void) { return config()->max_memory > copied ? config()->max_memory - copied : 0; }
 
-/* What earlier calls of another shape left behind is given back, if it does not fit beside the new need. */
+/* What earlier calls of another shape left behind is given back, if it does not fit beside the new need. What is not larger than
+ * the need stays: it may hold something. */
 static void make_room(const size_t need[WORK_BUFFERS])
 {
 	size_t sum = 0;
 	for (int i = 0; i < WORK_BUFFERS; i++)
 		sum += work[i].size > need[i] ? work[i].size : need[i];
 	for (int i = 0; i < WORK_BUFFERS && sum > memory_left(); i++)
-		buffer_destroy(&device, &work[i]);
+		if (work[i].size > need[i])
+			buffer_destroy(&device, &work[i]);
 }
 
 bool reserve(const size_t need[WORK_BUFFERS])
