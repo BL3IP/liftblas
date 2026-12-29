@@ -72,9 +72,11 @@ static size_t plane_digits(const struct layout *l) { return l->rows * l->part; }
 /* A product of one workgroup without its last row and column, to test a chain of pipelines before it works for the caller */
 struct known { struct layout l; struct product q; size_t a, b /* its operands lie behind T */, need[WORK_BUFFERS]; };
 
-static struct known known_product(const struct shape *s, uint32_t planes)
+/* k of the first known product: numbers in every unit of k, and something to fill */
+static size_t known_depth(const struct shape *s) { return (s == shapes ? 384 : LONG + 128) - 1; }
+
+static struct known known_product(const struct shape *s, uint32_t planes, size_t depth)
 {
-	const size_t depth = (s == shapes ? 384 : LONG + 128) - 1; /* numbers in every unit of k, and something to fill */
 	struct known n = {.l = empty_layout(s, planes, depth)};
 	n.l.rows = n.l.high, n.l.part = n.l.columns = n.l.wide, n.l.scales = known_scales_at();
 	const size_t rows = n.l.high - 1, columns = n.l.wide - 1;
@@ -107,7 +109,7 @@ static struct layout make_layout(const struct product *q, uint32_t planes)
 	const size_t high = empty.high, wide = empty.wide, rows = round_up(q->a.rows, high), columns = round_up(q->b.rows, wide);
 	const size_t taken = bytes_tables(q) + spare_tables() + bytes_segments(q) + WORK_BUFFERS * RESERVE;
 	const size_t limit = memory_left() > taken ? memory_left() - taken : 0;
-	const struct known n = known_product(s, planes); /* it must fit too, whether it has been done already or not */
+	const struct known n = known_product(s, planes, known_depth(s)); /* it must fit too, whether it has been done already or not */
 	struct layout best = empty;
 	double best_cost = INFINITY;
 	if (n.need[PACKED_A] + n.need[PACKED_B] + n.need[DIGITS] + n.need[RESULT] > limit)
@@ -285,28 +287,45 @@ static bool record(const struct chain *c, const struct layout *l, const struct p
 
 enum { ROW_KINDS = 5, COLUMN_KINDS = 7 }; /* lines of the same kind hold the same numbers, so only so many entries differ */
 
+static double *known_a(const struct known *n) { return (double *)((char *)work[RESULT].mapped + n->a); }
+static double *known_b(const struct known *n) { return (double *)((char *)work[RESULT].mapped + n->b); }
+static int32_t *known_scales(void) { return (int32_t *)((char *)work[TABLES].mapped + known_scales_at()); }
+
+/* Whole numbers below 2^known_bits are less than M / 8, M being the product of the moduli. */
+static int known_bits(const struct known *n)
+{
+	double room = 0;
+	for (uint32_t i = 0; i < n->l.planes; i++)
+		room += log2(moduli[i]);
+	return (int)room - 3;
+}
+
+static const uint64_t FIRST_RANDOM = 88172645463325252u;
+static uint64_t next(uint64_t *random)
+{
+	*random ^= *random << 13, *random ^= *random >> 7, *random ^= *random << 17;
+	return *random;
+}
+
 /* The numbers of all lines for one k. After scaling they are below 2^bits. */
 static void fill_lines(double *x, size_t lines, size_t kinds, int bits, const int32_t *scale, uint64_t *random)
 {
 	for (size_t i = 0; i < lines; i++) {
-		*random ^= *random << 13, *random ^= *random >> 7, *random ^= *random << 17;
-		const double part = (double)(*random >> 11) * 0x1p-53;
+		const double part = (double)(next(random) >> 11) * 0x1p-53;
 		x[i] = i >= kinds ? x[i - kinds] : *random & 15 ? ldexp(*random & 16 ? part : -part, bits - scale[i]) : 0;
 	}
 }
 
 /* The operands use all bits that the parts and planes of this chain can hold: large numbers of A meet small ones of B and the other way
- * round. One kind of rows has subnormal results. want: the right entries for each kind of row and column. */
-static void fill_known(const struct known *n, uint32_t parts_a, uint32_t parts_b, double *want)
+ * round. One kind of rows has subnormal results. */
+static void fill_known(const struct known *n, uint32_t parts_a, uint32_t parts_b)
 {
-	double *a = (double *)((char *)work[RESULT].mapped + n->a), *b = (double *)((char *)work[RESULT].mapped + n->b), room = 0;
-	int32_t *scale = (int32_t *)((char *)work[TABLES].mapped + known_scales_at());
+	double *a = known_a(n), *b = known_b(n);
+	int32_t *scale = known_scales();
 	const size_t rows = n->q.a.rows, columns = n->q.b.rows, depth = n->q.depth;
 	const int most_a = 16 * (int)parts_a, most_b = 16 * (int)parts_b;
-	uint64_t random = 88172645463325252u;
-	for (uint32_t i = 0; i < n->l.planes; i++)
-		room += log2(moduli[i]);
-	const int all = (int)room - 3; /* of a product, for the first two k. The others share as much. */
+	uint64_t random = FIRST_RANDOM;
+	const int all = known_bits(n); /* of a product, for the first two k. The others share as much. */
 	for (size_t i = 0; i < rows; i++)
 		scale[i] = i % ROW_KINDS == ROW_KINDS - 1 ? 540 + all : -500 - (int)(i % ROW_KINDS);
 	for (size_t j = 0; j < columns; j++)
@@ -318,12 +337,96 @@ static void fill_known(const struct known *n, uint32_t parts_a, uint32_t parts_b
 		fill_lines(a + p * rows, rows, ROW_KINDS, bits_a, scale, &random);
 		fill_lines(b + p * columns, columns, COLUMN_KINDS, bits - bits_a, scale + rows, &random);
 	}
-	for (size_t j = 0; j < COLUMN_KINDS; j++)
-		for (size_t i = 0; i < ROW_KINDS; i++)
-			want[i + j * ROW_KINDS] = model_entry(a + i, rows, b + j, columns, depth, scale[i], scale[rows + j]);
 }
 
-/* A driver may translate one variant of a shader wrong and all others right. So each chain does its known product before it does the
+/* The second known product. k is only SHARP, so every entry can be another one: row i holds one whole number v, most of them large and
+ * chosen for the last step, in pieces of 48 bits. The columns change its sign, add -1, 0 or 1, and move the place of the rounding. */
+enum { SHARP = 8, PIECE = 48, PIECES = 5, ONE = 5, RANDOM = 6 /* places in a line, after the pieces */ };
+enum { TIE, SUBNORMAL_TIE, SMALL, DIGITS_ALIKE, SUBNORMAL, POWER, SHARP_KINDS };
+
+/* sum of M / m over all moduli m: every digit is 1, and m - 1 with the other sign. Then the sums of the last step are the largest. */
+static struct big digits_alike(uint32_t planes)
+{
+	struct big sum = {{0}};
+	for (uint32_t skip = 0; skip < planes; skip++) {
+		struct big x = {{1}};
+		for (uint32_t i = 0; i < planes; i++) {
+			struct big y = {{0}};
+			for (int w = 0; w < 5; w++)
+				big_add(&y, (u128)x.w[w] * (i == skip ? 1 : moduli[i]), w);
+			x = y;
+		}
+		for (int w = 0; w < 5; w++)
+			big_add(&sum, x.w[w], w);
+	}
+	return sum;
+}
+
+/* v for one row and its scale. Each number of a kind begins at another bit, low. */
+static struct big sharp_number(int kind, uint64_t random, int bits, uint32_t planes, int32_t *scale)
+{
+	const int most = kind == SUBNORMAL_TIE ? 2 + (int)(random % 52) : 54, width = most < bits - 1 ? most : bits - 1;
+	const bool small = kind == SMALL || kind == SUBNORMAL;
+	const int low = small ? 0 : (int)((random >> 8) % (uint64_t)(bits - width));
+	const uint64_t highest = 1ull << (width - 1);
+	const u128 digits = small ? random >> (64 - (bits < 52 ? bits : 52)) : kind == POWER ? 1 : highest | (random >> 9 & (highest - 1)) | 1;
+	struct big v = {{0}};
+	big_add(&v, digits << low % 64, low / 64);
+	*scale = kind == SUBNORMAL_TIE ? 575 + low : kind == POWER ? 523 + low : kind == SUBNORMAL ? 1074 : -500 - (int)(random % 5);
+	return kind == DIGITS_ALIKE ? digits_alike(planes) : v;
+}
+
+static void fill_sharp(const struct known *n, uint32_t parts_a, uint32_t parts_b)
+{
+	double *a = known_a(n), *b = known_b(n);
+	int32_t *scale = known_scales();
+	const size_t rows = n->q.a.rows, columns = n->q.b.rows;
+	const int most_a = 16 * (int)parts_a, most_b = 16 * (int)parts_b;
+	const int bits = (int)least((size_t)known_bits(n), (size_t)(most_a + most_b - 1));
+	uint64_t random = FIRST_RANDOM;
+	memset(a, 0, 8 * rows * SHARP), memset(b, 0, 8 * columns * SHARP);
+	for (size_t j = 0; j < columns; j++)
+		scale[rows + j] = j % 4 == 3 ? -200 : 500 + (int)(j % 7);
+	for (size_t i = 0; i < rows; i++) {
+		const int kind = (int)(i % SHARP_KINDS);
+		const struct big v = sharp_number(kind, next(&random), bits, n->l.planes, &scale[i]);
+		for (int p = 0; p < PIECES; p++) { /* B takes as much of the power of two as it can hold, A the rest. What does not fit is left out. */
+			const int at = PIECE * p, by = at < most_b - 1 ? at : most_b - 1, room_a = most_a - (at - by), w = at / 64;
+			const uint64_t piece = (uint64_t)(((u128)(w < 4 ? v.w[w + 1] : 0) << 64 | v.w[w]) >> at % 64) & ((1ull << PIECE) - 1);
+			a[i + (size_t)p * rows] = room_a <= 0 ? 0 : ldexp((double)(room_a < PIECE ? piece & ((1ull << room_a) - 1) : piece), at - by - scale[i]);
+		}
+		a[i + ONE * rows] = ldexp(1, -scale[i]);
+		a[i + RANDOM * rows] = kind == SMALL ? ldexp((double)(random >> 40), -scale[i]) : 0;
+	}
+	for (size_t j = 0; j < columns; j++) {
+		for (int p = 0; p < PIECES; p++)
+			b[j + (size_t)p * columns] = ldexp(j % 2 ? -1 : 1, (PIECE * p < most_b - 1 ? PIECE * p : most_b - 1) - scale[rows + j]);
+		b[j + ONE * columns] = ldexp((double)(j % 3) - 1, -scale[rows + j]);
+		b[j + RANDOM * columns] = ldexp((double)j, -scale[rows + j]);
+	}
+}
+
+/* The GPU does a known product. right: every entry is as it must be. Lines repeat after kinds_a rows and kinds_b columns. false: failed */
+static bool try_known(const struct chain *c, const struct known *n, size_t kinds_a, size_t kinds_b, bool *right)
+{
+	const size_t rows = n->q.a.rows, columns = n->q.b.rows;
+	const double *t = memset(work[RESULT].mapped, 0xff, 8 * rows * columns);
+	const int32_t *scale = known_scales();
+	const struct buffer a = {.address = work[RESULT].address + n->a}, b = {.address = work[RESULT].address + n->b};
+	if (!record(c, &n->l, &n->q, &a, &b, 0, columns, work[RESULT].address) || !wait_for_all())
+		return drop_work(), false;
+	*right = true;
+	for (size_t j = 0; j < kinds_b; j++)
+		for (size_t i = 0; i < kinds_a; i++) {
+			const double want = model_entry(known_a(n) + i, rows, known_b(n) + j, columns, n->q.depth, scale[i], scale[rows + j]);
+			for (size_t column = j; column < columns; column += kinds_b)
+				for (size_t row = i; row < rows; row += kinds_a)
+					*right = *right && !memcmp(&t[row + column * rows], &want, 8);
+		}
+	return true;
+}
+
+/* A driver may translate one variant of a shader wrong and all others right. So each chain does its known products before it does the
  * first one of the caller. false: the CPU must do this product, and all others too if the result was wrong. */
 static bool proven(const struct chain *c, const struct layout *l, uint32_t variant, uint32_t parts_a, uint32_t parts_b)
 {
@@ -331,21 +434,21 @@ static bool proven(const struct chain *c, const struct layout *l, uint32_t varia
 	bool *right = &seen[variant][parts_a][parts_b][l->shape - shapes];
 	if (*right)
 		return true;
-	struct known n = known_product(l->shape, l->planes);
-	double want[ROW_KINDS * COLUMN_KINDS];
+	struct known n = known_product(l->shape, l->planes, known_depth(l->shape));
+	const struct known second = known_product(l->shape, l->planes, SHARP); /* it needs less memory */
 	n.need[TABLES] = work[TABLES].size; /* the scales of the caller's product are there */
 	if (!reserve(n.need))
 		return false;
-	fill_known(&n, parts_a, parts_b, want);
-	const size_t rows = n.q.a.rows, columns = n.q.b.rows;
-	double *t = memset(work[RESULT].mapped, 0xff, 8 * rows * columns);
-	const struct buffer a = {.address = work[RESULT].address + n.a}, b = {.address = work[RESULT].address + n.b};
-	if (!record(c, &n.l, &n.q, &a, &b, 0, columns, work[RESULT].address) || !wait_for_all())
-		return drop_work(), false;
-	*right = true;
-	for (size_t j = 0; j < columns; j++)
-		for (size_t i = 0; i < rows; i++)
-			*right = *right && !memcmp(&t[i + j * rows], &want[i % ROW_KINDS + j % COLUMN_KINDS * ROW_KINDS], 8);
+	bool good = false;
+	fill_known(&n, parts_a, parts_b);
+	if (!try_known(c, &n, ROW_KINDS, COLUMN_KINDS, &good))
+		return false;
+	if (good) {
+		fill_sharp(&second, parts_a, parts_b);
+		if (!try_known(c, &second, second.q.a.rows, second.q.b.rows, &good))
+			return false;
+	}
+	*right = good;
 	if (!*right) {
 		say(1, "%s: wrong result in the self test for FP64 with %u planes, DGEMM stays on the CPU", device.name, l->planes);
 		state = BAD;
@@ -456,7 +559,7 @@ static bool fits(const struct product *q);
 /* One product with known result, and all that the scan must find. A driver that computes nonsense must not reach the caller's data. */
 static bool self_test(void)
 {
-	enum { ROWS = 37, COLUMNS = 41, INNER = 301, PLANES = 16 };
+	enum { ROWS = 37, COLUMNS = 41, INNER = 301, PLANES = 16, RUN = 16 /* as in scan.comp */ };
 	static double a[INNER * ROWS], b[INNER * COLUMNS], t[ROWS * COLUMNS];
 	uint32_t seed = 1;
 	for (size_t p = 0; p < INNER; p++) {
@@ -467,6 +570,18 @@ static bool self_test(void)
 		for (size_t j = 0; j < COLUMNS; j++)
 			b[p + j * INNER] = ldexp((int32_t)(seed = seed * 1664525 + 1013904223) >> 11, 3 * (int)j);
 	}
+	/* The scan reads RUN numbers of a line at once and moves its counts when a larger number comes. So the first RUN hold only one, which
+	 * meets a 0 and has the lowest digit of the line, and the largest number comes next, 2^31, 2^32 or 2^33 times as large. */
+	for (size_t p = 0; p < RUN; p++) {
+		for (size_t i = 0; i < ROWS; i++)
+			a[i + p * ROWS] = p == 0 ? ldexp(1, -(int)(i % 3 + i)) : 0;
+		for (size_t j = 0; j < COLUMNS; j++)
+			b[p + j * INNER] = p == 1 ? ldexp(1, 3 * (int)j - 11 - (int)(j % 3)) : 0;
+	}
+	for (size_t i = 0; i < ROWS; i++)
+		a[i + RUN * ROWS] = ldexp(1, 31 - (int)i);
+	for (size_t j = 0; j < COLUMNS; j++)
+		b[RUN + j * INNER] = ldexp(1, 20 + 3 * (int)j);
 	for (size_t j = 0; j < COLUMNS; j++)
 		for (size_t i = 0; i < ROWS; i++) {
 			int64_t sum = 0;
