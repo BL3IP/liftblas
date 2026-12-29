@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "fp64.glsl"
+/* The product of one pair of planes modulo m, for all of k. The sums need no memory: they start at zero, stay below 2^32 as long as
+ * k <= 66051, and only their residues are stored, one byte for each. */
+layout(constant_id = 7) const uint WA = 2;  /* a workgroup is WA x WB subgroups, so that they share what the first cache holds */
+layout(constant_id = 8) const uint WB = 2;
+layout(constant_id = 9) const uint TURN = 4; /* units of k in one turn of the loop */
+layout(push_constant) uniform Push {
+	uint64_t a, b, digits;
+	uint units, across, down, m, inverse; /* across, down: tiles of a subgroup along the rows and the columns of the result */
+};
+
+uint8_t element(uvec4 w, uint e) { return unpack8(w[e / 4])[e % 4]; }
+
+void main()
+{
+	const uint lane = gl_SubgroupInvocationID;
+	const uint x = gl_WorkGroupID.x * WA + gl_SubgroupID % WA, y = gl_WorkGroupID.y * WB + gl_SubgroupID / WA;
+	if (x >= across || y >= down)
+		return;
+	const uint from_a = x * units * RA * LANES + lane, from_b = y * units * RB * LANES + lane;
+	coopmat<uint, gl_ScopeSubgroup, D, D, gl_MatrixUseAccumulator> sum[RA * RB];
+	[[unroll]] for (uint i = 0; i < RA * RB; i++)
+		sum[i] = coopmat<uint, gl_ScopeSubgroup, D, D, gl_MatrixUseAccumulator>(0);
+	for (uint unit = 0; unit < units; unit += TURN) {
+		[[unroll]] for (uint turn = 0; turn < TURN; turn++) {
+			uvec4 wa[RA], wb[RB];
+			[[unroll]] for (uint i = 0; i < RA; i++) wa[i] = Sixteen(a).v[from_a + ((unit + turn) * RA + i) * LANES];
+			[[unroll]] for (uint j = 0; j < RB; j++) wb[j] = Sixteen(b).v[from_b + ((unit + turn) * RB + j) * LANES];
+			[[unroll]] for (uint step = 0; step < STEPS; step++) {
+				coopmat<uint8_t, gl_ScopeSubgroup, D, D, gl_MatrixUseA> ma[RA];
+				coopmat<uint8_t, gl_ScopeSubgroup, D, D, gl_MatrixUseB> mb[RB];
+				[[unroll]] for (uint i = 0; i < RA; i++) [[unroll]] for (uint e = 0; e < L; e++) ma[i][e] = element(wa[i], step * L + e);
+				[[unroll]] for (uint j = 0; j < RB; j++) [[unroll]] for (uint e = 0; e < L; e++) mb[j][e] = element(wb[j], step * L + e);
+				[[unroll]] for (uint j = 0; j < RB; j++) [[unroll]] for (uint i = 0; i < RA; i++)
+					sum[j * RA + i] = coopMatMulAdd(ma[i], mb[j], sum[j * RA + i]);
+			}
+		}
+	}
+	/* two matrices behind each other, and the elements of each lane in one piece */
+	const uint to = (y * across + x) * ((RA * RB + 1) / 2) * LANES + lane;
+	[[unroll]] for (uint i = 0; i < RA * RB; i += 2) {
+		uint w[16];
+		[[unroll]] for (uint e = 0; e < 16; e++)
+			w[e] = 0;
+		[[unroll]] for (uint e = 0; e < 2 * L; e++)
+			if (i + e / L < RA * RB)
+				w[e] = reduce(sum[i + e / L][e % L], m, inverse);
+		Sixteen(digits).v[to + i / 2 * LANES] = uvec4(w[0] | w[1] << 8 | w[2] << 16 | w[3] << 24, w[4] | w[5] << 8 | w[6] << 16 | w[7] << 24,
+			w[8] | w[9] << 8 | w[10] << 16 | w[11] << 24, w[12] | w[13] << 8 | w[14] << 16 | w[15] << 24);
+	}
+}

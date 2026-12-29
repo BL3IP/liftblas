@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "fp64.glsl"
+#include "planes.glsl"
+/* The digits of all planes to doubles. X = sum of digit * M/m - q * M is exact, |X| < M * (1/2 - 2^-13). T = X * 2^-(p + q) is rounded once,
+ * to nearest even, also if it becomes subnormal. */
+layout(push_constant) uniform Push {
+	uint64_t digits, t, scale_a, scale_b, places;
+	uint ld, rows, columns, across, plane;
+};
+layout(buffer_reference, std430, buffer_reference_align = 8) writeonly buffer Result { uvec2 v; };
+const uint MASK = (1u << LIMB_BITS) - 1, WORDS = (LIMBS * LIMB_BITS + 31) / 32;
+
+uvec2 rounded(uint x[LIMBS], int power)
+{
+	[[unroll]] for (uint i = 0; i + 1 < LIMBS; i++) {
+		x[i + 1] += x[i] >> LIMB_BITS;
+		x[i] &= MASK;
+	}
+	const bool negative = (x[LIMBS - 1] >> (LIMB_BITS - 1) & 1) != 0;
+	const uint flip = negative ? MASK : 0;
+	uint carry = negative ? 1 : 0;
+	[[unroll]] for (uint i = 0; i < LIMBS; i++) {
+		const uint v = ((x[i] & MASK) ^ flip) + carry;
+		carry = v >> LIMB_BITS;
+		x[i] = v & MASK;
+	}
+	uint word[WORDS + 1];
+	[[unroll]] for (uint i = 0; i <= WORDS; i++)
+		word[i] = 0;
+	[[unroll]] for (uint i = 0; i < LIMBS; i++) {
+		const uint to = i * LIMB_BITS / 32, by = i * LIMB_BITS % 32;
+		word[to] |= x[i] << by;
+		if (by + LIMB_BITS > 32)
+			word[to + 1] |= x[i] >> (32 - by);
+	}
+	/* the highest word that is not 0, the two below it, and whether anything is left below these */
+	uvec3 high = uvec3(0);
+	uint top = 0;
+	bool below = false, rest = false;
+	[[unroll]] for (uint i = 0; i < WORDS; i++) {
+		if (i >= 3)
+			below = below || word[i - 3] != 0;
+		if (word[i] != 0) {
+			high = uvec3(word[i], i >= 1 ? word[i - 1] : 0, i >= 2 ? word[i - 2] : 0);
+			top = i;
+			rest = below;
+		}
+	}
+	if (high.x == 0)
+		return uvec2(0);
+	const uint bit = uint(findMSB(high.x)), up = 31 - bit;
+	uint64_t digits = packUint2x32(uvec2(high.y << up | (high.z >> 1) >> (31 - up), high.x << up | (high.y >> 1) >> (31 - up)));
+	rest = rest || high.z << up != 0;
+	int field = int(32 * top + bit) - power + 1023;
+	if (field < 1) { /* subnormal */
+		const uint down = min(uint(1 - field), 63u);
+		rest = rest || digits << (64 - down) != 0;
+		digits >>= down;
+		field = 1;
+	}
+	uint64_t bits = (uint64_t(field - 1) << 52) + (digits >> 11); /* the highest digit adds 1 to the field */
+	const uint low = unpackUint2x32(digits).x, half_way = 0x400;
+	if ((low & 0x7ff) > half_way || (low & 0x7ff) == half_way && (rest || (low >> 11 & 1) != 0))
+		bits++;
+	const uvec2 r = unpackUint2x32(bits);
+	return uvec2(r.x, r.y | (negative ? 0x80000000 : 0));
+}
+
+void main()
+{
+	const uint lane = gl_SubgroupInvocationID, x = gl_WorkGroupID.x, y = gl_WorkGroupID.y;
+	const uint from = (y * across + x) * ((RA * RB + 1) / 2) * LANES + lane;
+	coopmat<uint, gl_ScopeSubgroup, D, D, gl_MatrixUseAccumulator> held;
+	coopMatLoad(held, Numbers(places).v, 0, D, gl_CooperativeMatrixLayoutColumnMajor);
+	for (uint i = 0; i < RA * RB; i += 2) {
+		uvec4 packed[PLANES];
+		[[unroll]] for (uint n = 0; n < PLANES; n++)
+			packed[n] = Sixteen(digits + uint64_t(n) * plane * 16).v[from + i / 2 * LANES];
+		for (uint e = 0; e < 2 * L; e++) {
+			const uint tile = i + e / L, place = held[e % L];
+			const uint row = (x * RA + tile % RA) * D + place % D, column = (y * RB + tile / RA) * D + place / D;
+			if (tile >= RA * RB || row >= rows || column >= columns)
+				continue;
+			uint sum[LIMBS];
+			[[unroll]] for (uint l = 0; l < LIMBS; l++)
+				sum[l] = 0;
+			float share = 0.5;
+			[[unroll]] for (uint n = 0; n < PLANES; n++) {
+				const uint digit = packed[n][e / 4] >> (8 * (e % 4)) & 0xff;
+				share += float(digit) * SHARE[n];
+				[[unroll]] for (uint l = 0; l < LIMBS; l++)
+					sum[l] += digit * PART[n][l];
+			}
+			const uint quotient = uint(share);
+			[[unroll]] for (uint l = 0; l < LIMBS; l++)
+				sum[l] += quotient * MINUS_M[l];
+			const int power = int(Numbers(scale_a).v[row]) + int(Numbers(scale_b).v[column]);
+			Result(t + 8 * (row + uint64_t(column) * ld)).v = rounded(sum, power);
+		}
+	}
+}

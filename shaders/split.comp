@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "fp64.glsl"
+#include "planes.glsl"
+/* Doubles to planes of residues. An entry a of line i (a row of A or a column of B) becomes the integer round(2^scale[i] * a),
+ * halves away from zero, and of that one residue 0 ... m - 1 for each plane. Outside of the operand there are zeros.
+ * Element (i, k) is at src + i * line_step + k * depth_step, so one shader serves both operands and all transposes. */
+layout(constant_id = 5) const bool IS_B = false;
+layout(constant_id = 6) const uint PARTS = 4; /* of 16 bits, so that they hold every scaled entry and its rounding: 4 ... 7 */
+layout(push_constant) uniform Push {
+	uint64_t src, dst, scale, places, line_step, depth_step; /* addresses, steps in bytes */
+	uint lines, used, units, plane; /* used: k of the operand. units: of STEPS matrices in k, rounded up. plane: distance of planes in 16 bytes */
+};
+const uint UNITS = 4; /* units of one workgroup */
+
+/* |a| * 2^shift, rounded, in parts of 16 bits */
+uint[7] scaled(uint64_t digits, int shift)
+{
+	uint word[4] = uint[](0, 0, 0, 0), part[7] = uint[](0, 0, 0, 0, 0, 0, 0);
+	uint at = 0;
+	uvec3 w;
+	if (shift < 0) {
+		const uint down = min(uint(-shift), 63u); /* 54 and more give 0 */
+		w = uvec3(unpackUint2x32((digits + (uint64_t(1) << (down - 1))) >> down), 0);
+	} else {
+		const uint up = uint(shift) & 31;
+		const uvec2 d = unpackUint2x32(digits);
+		w = uvec3(d.x << up, d.y << up | (d.x >> 1) >> (31 - up), (d.y >> 1) >> (31 - up));
+		at = uint(shift) >> 5;
+	}
+	[[unroll]] for (uint i = 0; i < (PARTS + 1) / 2; i++)
+		word[i] = i == at ? w.x : i == at + 1 ? w.y : i == at + 2 ? w.z : 0;
+	[[unroll]] for (uint i = 0; i < PARTS; i++)
+		part[i] = word[i / 2] >> (16 * (i % 2)) & 0xffff;
+	return part;
+}
+
+void main()
+{
+	const uint lane = gl_SubgroupInvocationID, tile = gl_WorkGroupID.x, R = IS_B ? RB : RA;
+	coopmat<uint8_t, gl_ScopeSubgroup, D, D, gl_MatrixUseA> held_a;
+	coopmat<uint8_t, gl_ScopeSubgroup, D, D, gl_MatrixUseB> held_b;
+	if (IS_B)
+		coopMatLoad(held_b, Places(places).v, 0, D, gl_CooperativeMatrixLayoutColumnMajor);
+	else
+		coopMatLoad(held_a, Places(places).v, 0, D, gl_CooperativeMatrixLayoutColumnMajor);
+	uint line[L], step[L];
+	int power[L];
+	[[unroll]] for (uint e = 0; e < L; e++) {
+		const uint place = IS_B ? uint(held_b[e]) : uint(held_a[e]), row = place % D, column = place / D;
+		line[e] = tile * D + (IS_B ? column : row);
+		step[e] = IS_B ? row : column;
+		power[e] = line[e] < lines ? int(Numbers(scale).v[line[e]]) : 0;
+	}
+	for (uint unit = gl_WorkGroupID.y * UNITS; unit < (gl_WorkGroupID.y + 1) * UNITS; unit++) {
+		uvec4 packed[PLANES];
+		[[unroll]] for (uint t = 0; t < PLANES; t++)
+			packed[t] = uvec4(0);
+		[[unroll]] for (uint e = 0; e < 16; e++) {
+			const uint k = (unit * STEPS + e / L) * D + step[e % L];
+			const uvec2 bits = line[e % L] < lines && k < used ? Doubles(src + line[e % L] * line_step + k * depth_step).v : uvec2(0);
+			const uint field = bits.y >> 20 & 0x7ff;
+			const uint64_t digits = packUint2x32(uvec2(bits.x, (bits.y & 0xfffff) | (field != 0 ? 0x100000 : 0)));
+			const uint part[7] = scaled(digits, int(max(field, 1)) - 1075 + power[e % L]);
+			[[unroll]] for (uint t = 0; t < PLANES; t++) {
+				uint sum = 0;
+				[[unroll]] for (uint i = 0; i < PARTS; i++)
+					sum += part[i] * (IS_B ? WEIGHT_B[t][i] : WEIGHT_A[t][i]);
+				sum = reduce(sum, PLANE[t][0], PLANE[t][1]);
+				if (bits.y >> 31 != 0)
+					sum = PLANE[t][0] - sum; /* the modulus itself instead of 0 is right too, and 256 becomes 0 below */
+				packed[t][e / 4] |= (sum & 0xff) << (8 * (e % 4));
+			}
+		}
+		const uint to = (((tile / R) * units + unit) * R + tile % R) * LANES + lane;
+		[[unroll]] for (uint t = 0; t < PLANES; t++)
+			Sixteen(dst + uint64_t(t) * plane * 16).v[to] = packed[t];
+	}
+}

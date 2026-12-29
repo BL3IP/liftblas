@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "fp64.glsl"
+#include "facts.glsl"
+/* The segments of each line together. at_least[t]: numbers with an exponent field of at least most - t. */
+struct Facts { uint most; float n1, n2; uint nonzero, least, lowest, unused_1, unused_2, at_least[32]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer AllFacts { Facts v[]; };
+layout(push_constant) uniform Push {
+	uint64_t segments, facts;
+	uint lines, count;
+};
+
+void main()
+{
+	const uint line = gl_WorkGroupID.x * LANES + gl_SubgroupInvocationID;
+	if (line >= lines)
+		return;
+	Facts f;
+	f.most = f.nonzero = f.unused_1 = f.unused_2 = 0;
+	precise float n1 = 0, n2 = 0;
+	f.least = f.lowest = NEVER;
+	[[unroll]] for (uint t = 0; t < 32; t++)
+		f.at_least[t] = 0;
+	for (uint i = 0; i < count; i++)
+		f.most = max(f.most, Segments(segments).v[line * count + i].most);
+	for (uint i = 0; i < count; i++) {
+		const Segment s = Segments(segments).v[line * count + i];
+		const uint rise = f.most - s.most, c[8] = moved(s.exact, rise);
+		n1 += s.n1 * down(rise);
+		n2 += s.n2 * down(rise) * down(rise);
+		f.nonzero += s.nonzero;
+		f.least = min(f.least, s.least);
+		f.lowest = min(f.lowest, s.lowest);
+		[[unroll]] for (uint t = 0; t < 32; t++)
+			f.at_least[t] += c[t / 4] >> (t % 4 * 8) & 0xff;
+	}
+	[[unroll]] for (uint t = 1; t < 32; t++)
+		f.at_least[t] += f.at_least[t - 1];
+	f.n1 = n1;
+	f.n2 = n2;
+	AllFacts(facts).v[line] = f;
+}

@@ -11,7 +11,8 @@ BLAS ?= -lopenblas
 GLSLANG ?= $(shell command -v glslangValidator || command -v glslang)
 
 FLAGS = -std=gnu17 -Wall -Wextra -Wshadow -fvisibility=hidden -fPIC -pthread -Isrc
-CORE = config threads profile gemm gpu jobs device
+CORE = config threads profile gemm gpu gpu64 rule jobs device
+PLANES = 4 6 8 10 12 13 14 15 16 17 18 19 20 22 24 26 28 # variants of the shaders for DGEMM
 TESTS = compare process fault numbers errors worker load
 PRIVATE = $(LIBDIR)/liftblas
 
@@ -24,10 +25,22 @@ build/%.h: shaders/%.comp
 build/plain/%.h: shaders/%.comp
 	@mkdir -p $(@D)
 	$(GLSLANG) -V --quiet --target-env vulkan1.3 -DPLAIN --vn $*_spirv $< -o $@
-build/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/pack.h build/multiply.h
+# exact.h: the shaders of DGEMM, the same in both libraries
+build/split_%.h build/join_%.h: shaders/split.comp shaders/join.comp shaders/fp64.glsl shaders/planes.glsl
+	@mkdir -p $(@D)
+	$(GLSLANG) -V --quiet --target-env vulkan1.3 -DPLANES=$* --vn split_$*_spirv shaders/split.comp -o build/split_$*.h
+	$(GLSLANG) -V --quiet --target-env vulkan1.3 -DPLANES=$* --vn join_$*_spirv shaders/join.comp -o build/join_$*.h
+build/scan.h build/merge.h build/multiply8.h: shaders/fp64.glsl shaders/facts.glsl
+build/exact.h: Makefile build/scan.h build/merge.h build/multiply8.h $(PLANES:%=build/split_%.h) $(PLANES:%=build/join_%.h)
+	@{ for f in scan merge multiply8 $(PLANES:%=split_%) $(PLANES:%=join_%); do echo "#include \"$$f.h\""; done; \
+	echo "struct code { const uint32_t *words; size_t size; };"; \
+	echo "enum { VARIANTS = $(words $(PLANES)) };"; \
+	echo "static const struct { uint32_t planes; struct code split, join; } variants[VARIANTS] = {"; \
+	for p in $(PLANES); do echo "	{$$p, {split_$${p}_spirv, sizeof(split_$${p}_spirv)}, {join_$${p}_spirv, sizeof(join_$${p}_spirv)}},"; done; echo "};"; } > $@
+build/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/pack.h build/multiply.h build/exact.h
 	$(CC) $(FLAGS) -Ibuild $(CPPFLAGS) $(CFLAGS) -c $< -o $@
-build/plain/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/plain/pack.h build/plain/multiply.h
-	$(CC) $(FLAGS) -Ibuild/plain -DLIFTBLAS_PLAIN $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+build/plain/%.o: src/%.c src/liftblas.h src/jobs.h src/device.h build/plain/pack.h build/plain/multiply.h build/exact.h
+	$(CC) $(FLAGS) -Ibuild/plain -Ibuild -DLIFTBLAS_PLAIN $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 # nodelete: threads and exit handlers of the driver may still run when a program closes the library
 build/libliftblas.so: $(CORE:%=build/%.o) build/blas.o

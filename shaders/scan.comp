@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "fp64.glsl"
+#include "facts.glsl"
+/* What the accuracy rule must know of each line (a row of A or a column of B), from one pass over the data. Each lane looks at SEGMENT
+ * numbers of one line. merge.comp puts the segments together. Exponents are counted from the largest one so far, so everything is
+ * moved when a larger one comes. */
+layout(push_constant) uniform Push {
+	uint64_t src, segments, line_step, depth_step; /* addresses, steps in bytes */
+	uint lines, used, count;                       /* used: k of the operand, count: segments of a line */
+};
+const uint RUN = 16;
+
+void main()
+{
+	const uint line = gl_WorkGroupID.x * LANES + gl_SubgroupInvocationID, first = gl_WorkGroupID.y * SEGMENT;
+	if (line >= lines)
+		return;
+	precise float n1 = 0, n2 = 0; /* so every device finds the same norms, and with them the same scales */
+	Segment s = Segment(0, 0, 0, 0, NEVER, NEVER, 0, 0, uint[8](0, 0, 0, 0, 0, 0, 0, 0));
+	for (uint run = first; run < first + SEGMENT; run += RUN) {
+		uvec2 v[RUN];
+		uint most = 0;
+		[[unroll]] for (uint i = 0; i < RUN; i++) {
+			v[i] = run + i < used ? Doubles(src + line * line_step + (run + i) * depth_step).v : uvec2(0);
+			most = max(most, v[i].y >> 20 & 0x7ff);
+		}
+		if (most > s.most) {
+			const uint rise = most - s.most;
+			n1 *= down(rise);
+			n2 *= down(rise) * down(rise);
+			s.exact = moved(s.exact, rise);
+			s.most = most;
+		}
+		[[unroll]] for (uint i = 0; i < RUN; i++) {
+			const uint field = v[i].y >> 20 & 0x7ff, high = v[i].y & 0xfffff, below = s.most - field;
+			if ((v[i].x | high | field) == 0)
+				continue;
+			/* not smaller than the number, and at most 2^-20 of it larger */
+			const float size = below > 60 ? SMALL : uintBitsToFloat((127 - below << 23) + (high + 1 << 3));
+			n1 += size;
+			n2 += size * size;
+			s.nonzero++;
+			s.least = min(s.least, field);
+			s.lowest = min(s.lowest, max(field, 1) + (v[i].x != 0 ? findLSB(v[i].x) : 32 + findLSB(high | (field != 0 ? 0x100000 : 0))));
+			const uint bit = field != 0 && below < 32 ? 1u << (below % 4 * 8) : 0;
+			[[unroll]] for (uint w = 0; w < 8; w++)
+				s.exact[w] += below / 4 == w ? bit : 0;
+		}
+	}
+	s.n1 = n1;
+	s.n2 = n2;
+	Segments(segments).v[line * count + gl_WorkGroupID.y] = s;
+}

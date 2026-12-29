@@ -1,0 +1,401 @@
+/* SPDX-License-Identifier: BSD-3-Clause */
+/* FP64 products on a GPU without FP64. Each row of A and each column of B is multiplied by a power of two and rounded to integers.
+ * The hardware multiplies their residues for some small moduli without any error, one plane for each modulus, and the remainder
+ * theorem gives the product of the integers back. So there are only two roundings: of the operands, which rule.c limits, and of the
+ * result. Nothing here depends on the number of blocks or jobs: the same operands always give the same bits. */
+#include "jobs.h"
+#include "exact.h"
+#include <math.h>
+#include <string.h>
+
+enum { LEAST_PARTS = 4, MOST_PARTS = 7, SHAPES = 2, MOST_LENGTH = 66051 /* of k: the sums stay below 2^32 */ };
+enum { SEGMENT = 240, UNITS = 4 }; /* as in the shaders */
+static const size_t MOST_COLUMNS = 2048, LEAST_COLUMNS = 128; /* of B at once */
+static const double PART_COST = 3e5;           /* each part of B costs as much time as splitting so many numbers */
+static const double PRODUCT_FLOPS = 0.11, SPLIT_FLOPS = 55, JOIN_FLOPS = 48, SCAN_FLOPS = 300; /* cost of a step for one number and plane */
+
+/* A workgroup is wa x wb subgroups with tiles of ra x rb matrices. turn: units of k in one turn of the loop. */
+struct shape { uint32_t ra, rb, wa, wb, turn; };
+static const struct shape shapes[SHAPES] = {{2, 2, 2, 2, 4}, {3, 2, 2, 2, 1}}; /* the second one for long k, where the first one leaves the cache */
+static const size_t LONG = 6144;
+
+static VkPipeline scan_lines, merge_segments, products[SHAPES], splits[2][VARIANTS][MOST_PARTS + 1][SHAPES], joins[VARIANTS][SHAPES];
+
+struct scan_push { uint64_t src, segments, line_step, depth_step; uint32_t lines, used, count; };
+struct merge_push { uint64_t segments, facts; uint32_t lines, count; };
+struct split_push { uint64_t src, dst, scale, places, line_step, depth_step; uint32_t lines, used, units, plane; };
+struct product_push { uint64_t a, b, digits; uint32_t units, across, down, m, inverse; };
+struct join_push { uint64_t digits, t, scale_a, scale_b, places; uint32_t ld, rows, columns, across, plane; };
+_Static_assert(sizeof(struct split_push) <= PUSH_BYTES && sizeof(struct join_push) <= PUSH_BYTES, "push constants");
+
+static size_t round_up(size_t value, size_t step) { return (value + step - 1) / step * step; }
+static size_t least(size_t a, size_t b) { return a < b ? a : b; }
+static size_t groups(size_t value, size_t step) { return (value + step - 1) / step; }
+
+/* ---- memory ---- */
+
+/* One block: rows of A and part columns of B are split at once. The CPU takes columns of T at once, while the GPU fills the next ones. */
+struct layout {
+	const struct shape *shape;
+	uint32_t planes;
+	size_t high, wide;            /* rows and columns of T in one workgroup */
+	size_t depth, units;          /* k, rounded up, and the units in it */
+	size_t rows, part, columns;   /* rows is 0 if there is no way */
+};
+
+static size_t segments_of(const struct product *q) { return groups(q->depth, SEGMENT); }
+static size_t bytes_segments(const struct product *q) { return (q->a.rows + q->b.rows) * segments_of(q) * 64 + RESERVE; }
+
+/* The shared tables: places in a matrix as 32-bit and 8-bit numbers, scales of rows and columns, facts about them */
+static size_t scales_at(void) { return 4096; }
+static size_t facts_at(const struct product *q) { return scales_at() + round_up((q->a.rows + q->b.rows) * 4, 256); }
+static size_t bytes_tables(const struct product *q) { return facts_at(q) + (q->a.rows + q->b.rows) * sizeof(struct facts); }
+
+/* Takes the shape of a block, says how many numbers must be split again for it, or that it does not fit. */
+static double try_layout(struct layout *l, const struct product *q, size_t rows, size_t columns, size_t limit)
+{
+	const size_t used = l->planes * (l->rows * l->depth + l->part * (l->depth + l->rows)), column = 2 * 8 * q->a.rows;
+	const size_t parts = limit > used ? (limit - used) / (column * l->part) : 0;
+	const bool whole = l->rows == rows;
+	if (!parts)
+		return INFINITY;
+	l->columns = whole ? l->part : least(parts * l->part, columns);
+	const double again_a = whole ? 0 : (double)(groups(columns, l->columns) - 1) * (double)rows;
+	const double again_b = (double)(groups(rows, l->rows) - 1) * (double)columns;
+	return (again_a + again_b) * (double)l->depth + PART_COST * (double)groups(columns, l->part);
+}
+
+/* If all of A does not fit, it comes in blocks of rows, and B is split again for each of them. */
+static struct layout make_layout(const struct product *q, uint32_t planes)
+{
+	const struct shape *s = &shapes[q->depth > LONG];
+	const uint32_t d = device.exact;
+	const size_t high = s->ra * s->wa * d, wide = s->rb * s->wb * d, unit = 16 * device.subgroup / d;
+	const size_t rows = round_up(q->a.rows, high), columns = round_up(q->b.rows, wide), depth = round_up(q->depth, unit * UNITS);
+	const size_t taken = bytes_tables(q) + bytes_segments(q) + WORK_BUFFERS * RESERVE, limit = memory_left() > taken ? memory_left() - taken : 0;
+	struct layout best = {0};
+	double best_cost = INFINITY;
+	if (q->depth > MOST_LENGTH || q->a.rows + q->b.rows > device.most_groups)
+		return best;
+	for (size_t height = rows; height; height = height > high ? round_up(height / 2, high) : 0)
+		for (size_t part = least(columns, MOST_COLUMNS / wide * wide); part; part = part > LEAST_COLUMNS ? round_up(part / 2, wide) : 0) {
+			struct layout l = {.shape = s, .planes = planes, .high = high, .wide = wide, .depth = depth, .units = depth / unit, .rows = height, .part = part};
+			const double cost = try_layout(&l, q, rows, columns, limit);
+			if (cost < best_cost)
+				best = l, best_cost = cost;
+		}
+	return best;
+}
+
+static size_t plane_a(const struct layout *l) { return l->rows * l->depth; } /* bytes: one for each number */
+static size_t plane_b(const struct layout *l) { return l->part * l->depth; }
+static size_t plane_digits(const struct layout *l) { return l->rows * l->part; }
+
+/* ---- pipelines ---- */
+
+static bool pipeline(VkPipeline *p, const struct code *code, const struct shape *s, bool is_b, uint32_t parts, uint32_t subgroups)
+{
+	const uint32_t constants[] = {device.subgroup * subgroups, device.exact, device.subgroup, s->ra, s->rb, is_b, parts, s->wa, s->wb, s->turn};
+	return *p || create_pipeline(&device, p, code->words, code->size, constants, sizeof(constants) / 4, true);
+}
+
+static bool general_pipelines(void)
+{
+	const struct code scan = {scan_spirv, sizeof(scan_spirv)}, merge = {merge_spirv, sizeof(merge_spirv)};
+	return pipeline(&scan_lines, &scan, &shapes[0], false, 0, 1) && pipeline(&merge_segments, &merge, &shapes[0], false, 0, 1);
+}
+
+struct chain { VkPipeline split_a, split_b, product, join; };
+
+static bool find_chain(struct chain *c, const struct layout *l, uint32_t variant, uint32_t parts_a, uint32_t parts_b)
+{
+	const long shape = l->shape - shapes;
+	const struct code product = {multiply8_spirv, sizeof(multiply8_spirv)};
+	VkPipeline *a = &splits[0][variant][parts_a][shape], *b = &splits[1][variant][parts_b][shape], *join = &joins[variant][shape];
+	if (!pipeline(a, &variants[variant].split, l->shape, false, parts_a, 1) || !pipeline(b, &variants[variant].split, l->shape, true, parts_b, 1) ||
+	    !pipeline(&products[shape], &product, l->shape, false, 0, l->shape->wa * l->shape->wb) ||
+	    !pipeline(join, &variants[variant].join, l->shape, false, 0, 1))
+		return say(1, "a shader for DGEMM cannot be made"), false;
+	*c = (struct chain){*a, *b, products[shape], *join};
+	return true;
+}
+
+/* ---- the steps ---- */
+
+/* How many of the groups that are left go into the open job */
+static size_t fitting(double cost, size_t left)
+{
+	const double free = budget_left() / cost;
+	return free < 1 ? 1 : free < (double)left ? (size_t)free : left;
+}
+
+static bool scan(const struct buffer *from, const struct operand *o, const struct product *q, size_t first_line)
+{
+	const size_t lanes = device.subgroup, count = segments_of(q), all = groups(o->rows, lanes);
+	const double cost = SCAN_FLOPS * (double)lanes * (double)q->depth;
+	for (size_t done = 0, now; done < all; done += now) {
+		now = fitting(cost, all - done);
+		const struct scan_push push = {.src = from->address + done * lanes * o->row_step * 8, .line_step = o->row_step * 8, .depth_step = o->depth_step * 8,
+			.segments = work[SEGMENTS].address + (first_line + done * lanes) * count * 64,
+			.lines = (uint32_t)(o->rows - done * lanes), .used = (uint32_t)q->depth, .count = (uint32_t)count};
+		if (!dispatch(scan_lines, &push, sizeof(push), now, count, cost * (double)now))
+			return false;
+	}
+	return true;
+}
+
+/* The shaders load these tables as matrices, to learn which elements each lane holds. */
+static void fill_places(void)
+{
+	const uint32_t all = device.exact * device.exact;
+	uint32_t *words = work[TABLES].mapped;
+	uint8_t *bytes = (uint8_t *)(words + all);
+	for (uint32_t i = 0; i < all; i++)
+		words[i] = i, bytes[i] = (uint8_t)i;
+}
+
+const struct facts *gpu64_scan(const struct product *q)
+{
+	const size_t lines = q->a.rows + q->b.rows, need[WORK_BUFFERS] = {[SEGMENTS] = bytes_segments(q), [TABLES] = bytes_tables(q)};
+	if (!reserve(need))
+		return NULL;
+	fill_places();
+	const struct merge_push push = {.segments = work[SEGMENTS].address, .facts = work[TABLES].address + facts_at(q),
+		.lines = (uint32_t)lines, .count = (uint32_t)segments_of(q)};
+	if (scan(&source_a, &q->a, q, 0) && scan(&source_b, &q->b, q, q->a.rows) && barrier_between_shaders() &&
+	    dispatch(merge_segments, &push, sizeof(push), groups(lines, device.subgroup), 1, 0) && barrier_to_cpu() && submit() && wait_for_all())
+		return (const struct facts *)((const char *)work[TABLES].mapped + facts_at(q));
+	drop_work();
+	return NULL;
+}
+
+int32_t *gpu64_scales(void) { return (int32_t *)((char *)work[TABLES].mapped + scales_at()); }
+
+/* lines rows of A or columns of B, from first on, to planes of residues */
+static bool split(VkPipeline p, const struct layout *l, const struct buffer *from, const struct operand *o, const struct product *q, bool is_b,
+                  size_t first, size_t lines)
+{
+	const size_t width = (is_b ? l->shape->rb : l->shape->ra) * device.exact, all = groups(lines, is_b ? l->wide : l->high) * (is_b ? l->shape->wb : l->shape->wa);
+	const double cost = SPLIT_FLOPS * l->planes * (double)width * (double)l->depth;
+	for (size_t done = 0, now; done < all; done += now) {
+		now = fitting(cost, all - done);
+		const size_t line = first + done * width;
+		const struct split_push push = {.src = from->address + line * o->row_step * 8, .line_step = o->row_step * 8, .depth_step = o->depth_step * 8,
+			.dst = work[is_b ? PACKED_B : PACKED_A].address + done * width * l->depth, .places = work[TABLES].address + 4 * device.exact * device.exact,
+			.scale = work[TABLES].address + scales_at() + (line + (is_b ? q->a.rows : 0)) * 4,
+			.lines = lines > done * width ? (uint32_t)(lines - done * width) : 0, .used = (uint32_t)q->depth, .units = (uint32_t)l->units,
+			.plane = (uint32_t)((is_b ? plane_b(l) : plane_a(l)) / 16)};
+		if (!dispatch(p, &push, sizeof(push), now * width / device.exact, l->units / UNITS, cost * (double)now))
+			return false;
+	}
+	return true;
+}
+
+static bool multiply(VkPipeline p, const struct layout *l, size_t rows, size_t columns)
+{
+	const size_t across = groups(rows, l->high), all = groups(columns, l->wide);
+	const double cost = PRODUCT_FLOPS * 2 * (double)(across * l->high) * (double)l->wide * (double)l->depth;
+	for (uint32_t plane = 0; plane < l->planes; plane++)
+		for (size_t done = 0, now; done < all; done += now) {
+			now = fitting(cost, all - done);
+			const struct product_push push = {.a = work[PACKED_A].address + plane * plane_a(l),
+				.b = work[PACKED_B].address + plane * plane_b(l) + done * l->wide * l->depth,
+				.digits = work[DIGITS].address + plane * plane_digits(l) + done * l->wide * across * l->high,
+				.units = (uint32_t)l->units, .across = (uint32_t)(across * l->shape->wa), .down = (uint32_t)(now * l->shape->wb),
+				.m = moduli[plane], .inverse = (uint32_t)(((uint64_t)1 << 32) / moduli[plane])};
+			if (!dispatch(p, &push, sizeof(push), across, now, cost * (double)now))
+				return false;
+		}
+	return true;
+}
+
+static bool join(VkPipeline p, const struct layout *l, const struct product *q, size_t first_row, size_t rows, size_t first_column, size_t columns, uint64_t t)
+{
+	const size_t width = l->shape->rb * device.exact, across = groups(rows, l->high), all = groups(columns, width);
+	const uint64_t scales = work[TABLES].address + scales_at();
+	const double cost = JOIN_FLOPS * l->planes * (double)(across * l->high) * (double)width;
+	for (size_t done = 0, now; done < all; done += now) {
+		now = fitting(cost, all - done);
+		const size_t before = done * width;
+		const struct join_push push = {.digits = work[DIGITS].address + before * across * l->high, .t = t + (first_row + before * q->a.rows) * 8,
+			.scale_a = scales + first_row * 4, .scale_b = scales + (q->a.rows + first_column + before) * 4, .places = work[TABLES].address,
+			.ld = (uint32_t)q->a.rows, .rows = (uint32_t)rows, .columns = (uint32_t)(columns - before),
+			.across = (uint32_t)(across * l->shape->wa), .plane = (uint32_t)(plane_digits(l) / 16)};
+		if (!dispatch(p, &push, sizeof(push), across * l->shape->wa, now, cost * (double)now))
+			return false;
+	}
+	return true;
+}
+
+/* columns of T, from first on, to address t. A step only has to wait for the products before it: the digits of one part of B are joined
+ * while the next part is split. */
+static bool record(const struct chain *c, const struct layout *l, const struct product *q, size_t first, size_t columns, uint64_t t)
+{
+	for (size_t row = 0; row < q->a.rows; row += l->rows) {
+		const size_t rows = least(l->rows, q->a.rows - row);
+		if ((l->rows < q->a.rows || !first) && !split(c->split_a, l, &source_a, &q->a, q, false, row, rows))
+			return false;
+		for (size_t column = 0; column < columns; column += l->part) {
+			const size_t part = least(l->part, columns - column);
+			if (!split(c->split_b, l, &source_b, &q->b, q, true, first + column, part) || !barrier_between_shaders() ||
+			    !multiply(c->product, l, rows, part) || !barrier_between_shaders() ||
+			    !join(c->join, l, q, row, rows, first + column, part, t + column * q->a.rows * 8))
+				return false;
+		}
+	}
+	return barrier_to_cpu() && submit();
+}
+
+/* Parts of 16 bits that hold every scaled number of these lines */
+static uint32_t parts_for(const struct facts *f, const int32_t *scale, size_t lines)
+{
+	int bits = 0;
+	for (size_t i = 0; i < lines; i++)
+		if (f[i].nonzero && (int)f[i].most - 1021 + scale[i] > bits)
+			bits = (int)f[i].most - 1021 + scale[i];
+	const uint32_t parts = (uint32_t)(bits + 15) / 16;
+	return parts < LEAST_PARTS ? LEAST_PARTS : parts;
+}
+
+static uint32_t find_variant(uint32_t planes)
+{
+	uint32_t v = 0;
+	while (v < VARIANTS && variants[v].planes < planes)
+		v++;
+	return v;
+}
+
+/* The GPU works on the next columns while the CPU takes the last ones. */
+size_t gpu64_multiply(const struct product *q, uint32_t planes, finish_function *finish, void *context)
+{
+	const struct facts *facts = (const struct facts *)((const char *)work[TABLES].mapped + facts_at(q));
+	const uint32_t v = find_variant(planes), parts_a = parts_for(facts, gpu64_scales(), q->a.rows),
+	               parts_b = parts_for(facts + q->a.rows, gpu64_scales() + q->a.rows, q->b.rows);
+	if (v == VARIANTS || parts_a > MOST_PARTS || parts_b > MOST_PARTS)
+		return 0;
+	const struct layout l = make_layout(q, variants[v].planes);
+	struct chain c;
+	const size_t need[WORK_BUFFERS] = {[PACKED_A] = l.planes * plane_a(&l) + RESERVE, [PACKED_B] = l.planes * plane_b(&l) + RESERVE,
+		[DIGITS] = l.planes * plane_digits(&l) + RESERVE, [SEGMENTS] = work[SEGMENTS].size, [RESULT] = 2 * 8 * q->a.rows * l.columns + RESERVE,
+		[TABLES] = work[TABLES].size};
+	if (!l.rows || !find_chain(&c, &l, v, parts_a, parts_b) || !reserve(need))
+		return 0;
+	size_t taken = 0;
+	const size_t blocks = groups(q->b.rows, l.columns), half = 8 * q->a.rows * l.columns;
+	unsigned long job = 0;
+	for (size_t i = 0; i <= blocks; i++) {
+		if (i < blocks && !record(&c, &l, q, i * l.columns, least(l.columns, q->b.rows - i * l.columns), work[RESULT].address + i % 2 * half))
+			break;
+		const unsigned long before = job;
+		job = last_job();
+		if (i == 0)
+			continue;
+		if (!wait_for_job(before))
+			break;
+		const size_t columns = least(l.columns, q->b.rows - taken);
+		finish(context, (const double *)((const char *)work[RESULT].mapped + (i - 1) % 2 * half), q->a.rows, taken, columns);
+		taken += columns;
+	}
+	if (taken < q->b.rows)
+		drop_work();
+	return taken;
+}
+
+/* ---- start and turns ---- */
+
+struct expected { const double *t; size_t rows; bool good; };
+
+static void compare(void *context, const double *t, size_t ld, size_t first, size_t columns)
+{
+	struct expected *e = context;
+	for (size_t j = 0; j < columns; j++)
+		e->good = e->good && !memcmp(t + j * ld, e->t + (first + j) * e->rows, e->rows * 8);
+}
+
+/* What the scan must find for a line of ordinary numbers */
+static bool right_facts(const struct facts *f, const double *line, size_t step, size_t length)
+{
+	struct facts w = {.least = 4000, .lowest = 4000};
+	double sum = 0, squares = 0;
+	for (int pass = 0; pass < 2; pass++)
+		for (size_t p = 0; p < length; p++) {
+			int e;
+			const double part = frexp(line[p * step], &e);
+			if (part == 0)
+				continue;
+			const uint32_t field = (uint32_t)(e + 1022);
+			if (!pass) {
+				w.most = field > w.most ? field : w.most;
+				continue;
+			}
+			const double size = ldexp(fabs(part), e + 1023 - (int)w.most);
+			sum += size, squares += size * size;
+			w.nonzero++;
+			w.least = field < w.least ? field : w.least;
+			const uint32_t last = field + (uint32_t)__builtin_ctzll((uint64_t)ldexp(fabs(part), 53));
+			w.lowest = last < w.lowest ? last : w.lowest;
+			for (uint32_t t = 0; t < 32; t++)
+				w.at_least[t] += field + t >= w.most;
+		}
+	const double slack = 1 + 0x1p-19 + (double)length * 0x1p-23;
+	return f->most == w.most && f->nonzero == w.nonzero && f->least == w.least && f->lowest == w.lowest && !memcmp(f->at_least, w.at_least, sizeof(w.at_least)) &&
+	       f->n1 * slack >= sum && f->n1 <= sum * slack && f->n2 * slack * slack >= squares && f->n2 <= squares * slack * slack;
+}
+
+static bool fits(const struct product *q);
+
+/* One product with known result, and all that the scan must find. A driver that computes nonsense must not reach the caller's data. */
+static bool self_test(void)
+{
+	enum { ROWS = 37, COLUMNS = 41, INNER = 301, PLANES = 16 };
+	static double a[INNER * ROWS], b[INNER * COLUMNS], t[ROWS * COLUMNS];
+	uint32_t seed = 1;
+	for (size_t p = 0; p < INNER; p++) {
+		for (size_t i = 0; i < ROWS; i++) {
+			seed = seed * 1664525 + 1013904223;
+			a[i + p * ROWS] = ldexp((int32_t)seed >> (seed >> 8) % 30, -(int)i);
+		}
+		for (size_t j = 0; j < COLUMNS; j++)
+			b[p + j * INNER] = ldexp((int32_t)(seed = seed * 1664525 + 1013904223) >> 11, 3 * (int)j);
+	}
+	for (size_t j = 0; j < COLUMNS; j++)
+		for (size_t i = 0; i < ROWS; i++) {
+			int64_t sum = 0;
+			for (size_t p = 0; p < INNER; p++)
+				sum += (int64_t)ldexp(a[i + p * ROWS], (int)i) * (int64_t)ldexp(b[p + j * INNER], -3 * (int)j);
+			t[i + j * ROWS] = ldexp((double)sum, 3 * (int)j - (int)i);
+		}
+	struct product q = {{a, ROWS, 1, ROWS}, {b, COLUMNS, INNER, 1}, INNER, sizeof(double)};
+	struct expected e = {t, ROWS, true};
+	const struct facts *f = open_operands(&q, fits) ? gpu64_scan(&q) : NULL;
+	for (size_t i = 0; f && i < ROWS; i++) {
+		gpu64_scales()[i] = (int32_t)i;
+		e.good = e.good && right_facts(&f[i], a + i, ROWS, INNER);
+	}
+	for (size_t j = 0; f && j < COLUMNS; j++) {
+		gpu64_scales()[ROWS + j] = -3 * (int32_t)j;
+		e.good = e.good && right_facts(&f[ROWS + j], b + j * INNER, 1, INNER);
+	}
+	const bool finished = f && gpu64_multiply(&q, PLANES, compare, &e) == COLUMNS;
+	close_operands();
+	if (!finished || !e.good)
+		say(1, "%s: %s, DGEMM stays on the CPU", device.name, finished ? "wrong result in the self test for FP64" : "the self test for FP64 did not finish");
+	return finished && e.good;
+}
+
+/* The shaders for FP64 are made when the first product needs them. */
+static bool ready(void)
+{
+	static enum { NEW, TESTING, GOOD, BAD } state;
+	if (state == NEW) {
+		state = TESTING;
+		if (!device.exact)
+			say(1, "%s has no matrices of 8-bit integers, DGEMM stays on the CPU", device.name);
+		state = device.exact && general_pipelines() && self_test() ? GOOD : BAD;
+	}
+	return state != BAD;
+}
+
+/* The rule may ask for all planes there are. */
+static bool fits(const struct product *q) { return ready() && make_layout(q, variants[VARIANTS - 1].planes).rows; }
+bool gpu64_begin(struct product *q) { return jobs_begin(q, fits); }

@@ -55,6 +55,28 @@ void gpu_end(void);
 const char *gpu_name(void);
 double gpu_longest_job(void);               /* s */
 
+/* gpu64.c: the same for FP64. Each line, a row of A or a column of B, gets a power of two of its own. */
+struct facts {                              /* about a line, from the scan. Norms are in units of 2^(most - 1023) and never too small */
+	uint32_t most;                      /* largest exponent field */
+	float n1, n2;                       /* sum of the sizes and of their squares */
+	uint32_t nonzero;                   /* how many numbers are not 0 */
+	uint32_t least;                     /* smallest exponent field of these */
+	uint32_t lowest;                    /* the last digits of all these are multiples of 2^(lowest - 1075) */
+	uint32_t unused[2];
+	uint32_t at_least[32];              /* numbers with an exponent field of at least most - t, without subnormal ones */
+};
+enum { MOST_PLANES = 28 };
+extern const uint16_t moduli[MOST_PLANES];
+typedef void finish_function(void *context, const double *t, size_t ld, size_t first_column, size_t columns);
+bool gpu64_begin(struct product *);         /* as gpu_begin() */
+const struct facts *gpu64_scan(const struct product *);  /* the rows of A, then the columns of B. NULL: failed */
+int32_t *gpu64_scales(void);                /* where the exponents of the powers of two go, in the same order */
+size_t gpu64_multiply(const struct product *, uint32_t planes, finish_function *, void *context); /* number of columns that finish() got */
+
+/* rule.c: scales and the smallest number of planes, at most most, so that no entry of T is further from A * B than
+ * 2 * 2^-53 |A| |B|. 0: the CPU must do the product. */
+uint32_t rule_planes(const struct facts *, size_t rows, size_t columns, size_t depth, uint32_t most, int32_t *scales);
+
 /* gemm.c: C = alpha op(A) op(B) + beta C, column-major */
 struct gemm {
 	bool transposed_a, transposed_b;
