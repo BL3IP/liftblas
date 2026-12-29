@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /* Common to the shaders of the FP64 product. The hardware multiplies D x D matrices of 8-bit numbers, and each of the LANES
- * invocations of a subgroup holds L = D * D / LANES elements of a matrix. The planes lie in memory in the order in which the
- * lanes hold them, 16 elements at a time, so one load of 16 bytes fills STEPS matrices, one behind the other in k. */
+ * invocations of a subgroup holds L = D * D / LANES elements of a matrix. L must be 8: device.c sees to that. The planes lie in memory
+ * in the order in which the lanes hold them, 16 elements at a time, so one load of 16 bytes fills STEPS matrices, one behind the other
+ * in k. */
 #extension GL_EXT_buffer_reference : require
 #extension GL_EXT_control_flow_attributes : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require

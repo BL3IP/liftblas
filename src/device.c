@@ -50,14 +50,14 @@ static bool has_extension(VkPhysicalDevice physical, const char *name)
 	return false;
 }
 
-/* 8-bit numbers without a sign, 32-bit sums. Each lane must hold 4, 8 or 16 of the elements: the panels are made for that. */
+/* 8-bit numbers without a sign, 32-bit sums. The shaders of DGEMM lay out their planes for lanes that hold 8 of the elements. */
 static uint32_t exact_size(const VkCooperativeMatrixPropertiesKHR *s, uint32_t lanes)
 {
 	const VkComponentTypeKHR u8 = VK_COMPONENT_TYPE_UINT8_KHR, u32 = VK_COMPONENT_TYPE_UINT32_KHR;
-	const uint32_t size = s->MSize, held = size * size / lanes;
+	const uint32_t size = s->MSize;
 	if (s->AType != u8 || s->BType != u8 || s->CType != u32 || s->ResultType != u32 || s->NSize != size || s->KSize != size)
 		return 0;
-	return (size == 8 || size == 16) && held * lanes == size * size && (held == 4 || held == 8 || held == 16) ? size : 0;
+	return (size == 8 || size == 16) && size * size == 8 * lanes ? size : 0;
 }
 
 /* Finds the sizes of the products that one subgroup can do. */

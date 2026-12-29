@@ -63,6 +63,8 @@ traps() {
 	with "$@" $programs/traps "$cpu" flags > "$out/traps" 2>&1 && with "$@" $programs/traps "$cpu" on >> "$out/traps" 2>&1; result $? "$name"
 	grep -E "WRONG|SKIPPED" "$out/traps"
 }
+# With 512 bits lavapipe has 16 lanes and matrices of 16 x 16, which DGEMM cannot use. Other drivers do not know this variable.
+check "a GPU with other lanes" with LP_NATIVE_VECTOR_WIDTH=512 LIFTBLAS=force $programs/compare 10
 traps "floating-point exceptions: only those of the result" LIFTBLAS=force
 traps "the same with $small MiB of GPU memory" LIFTBLAS=force LIFTBLAS_MAX_MEMORY=$small
 traps "the same with LIFTBLAS=auto" LIFTBLAS=auto LIFTBLAS_PROFILE=/nonexistent LIFTBLAS_MIN_SIZE=0.1

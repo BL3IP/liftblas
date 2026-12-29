@@ -396,7 +396,7 @@ static bool ready(void)
 	if (state == NEW) {
 		state = TESTING;
 		if (!device.exact)
-			say(1, "%s has no matrices of 8-bit integers, DGEMM stays on the CPU", device.name);
+			say(1, "%s has no matrices of 8-bit integers with 8 elements in each lane, DGEMM stays on the CPU", device.name);
 		state = device.exact && general_pipelines() && self_test() ? GOOD : BAD;
 	}
 	return state != BAD;
