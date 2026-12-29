@@ -51,6 +51,14 @@ static int limited(const struct exact *list, int count)
 	 * facts about 9000 rows and columns before a product that needs several blocks. */
 	const struct exact tall = exact_new(512, 64, 128), flat = exact_new(32, 2000, 100), thin = exact_new(8, 9000, 40);
 	int bad = !exact_run(&tall, 0) + !exact_run(&flat, 0) + !exact_run(&thin, 0) + !exact_run(&list[1], 0);
+	/* Many shapes, so that some fill the limit almost to the last byte. Each has fewer rows and columns than the one before and needs its
+	 * memory in other places: the tables, a little too large, hold its scales and must stay. The second time each comes after a product
+	 * with many segments, and nobody needs those any more. */
+	for (int after = 0; after < 2; after++)
+		for (int side = 2600, wide = 0; side >= 800; side -= 100, wide = !wide) {
+			const struct exact filling = wide ? exact_new(60, side, 120) : exact_new(side, 60, 120);
+			bad += (after && !exact_run(&thin, 0)) + !exact_run(&filling, 0);
+		}
 	arm("vkGetMemoryHostPointerPropertiesEXT", 0, -1000072003);
 	for (int i = 0; i < count; i++)
 		bad += !exact_run(&list[i], false);
