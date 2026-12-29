@@ -10,10 +10,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Measured against the fastest CPU library that we had. The start is the slowest one seen, 9 to 68 ms. */
+/* SGEMM: measured against the fastest CPU library that we had. DGEMM: with CPU cores that this library does not use by default, 1.15 TFLOPS
+ * were reached, so the GPU has to beat that. The measured shapes need a margin of 1.16. With 1.5 the size 1024 stays on the CPU too: the GPU
+ * wins there back to back, but after a break of 8 ms or more it took 2.5 to 3.6 ms, and 1.15 TFLOPS are 1.9 ms.
+ * The start is the slowest one seen, 9 to 68 ms. */
 static const struct profile measured[] = {
 	{.device = "Apple M5 Max", .start_cost = 0.07,
-	 .single = {.cpu_rate = 2.825e12, .gpu_rate = 13.98e12, .call_cost = 181e-6, .in_cost = 12.55e-12, .out_cost = 12.02e-12, .margin = 1.56}},
+	 .single = {.cpu_rate = 2.825e12, .gpu_rate = 13.98e12, .call_cost = 181e-6, .in_cost = 12.55e-12, .out_cost = 12.02e-12, .margin = 1.56},
+	 .twice = {.cpu_rate = 1.15e12, .gpu_rate = 6.96e12, .call_cost = 503e-6, .in_cost = 20.2e-12, .out_cost = 14.6e-12, .margin = 1.5}},
 };
 static struct profile active;
 static bool from_file;
