@@ -4,7 +4,8 @@
  *        exact, unless LIBRARY does so when it is called directly. What was raised before stays, and an overflow of alpha T is reported.
  *        errno stays as it was.
  * on:    the same with these traps switched on, before Vulkan starts. A mistake ends the program: on a real GPU only after "flags".
- * jump:  the program leaves the handler of a trap with a jump. Only for products on the GPU: a CPU library may trap in a thread of its own.
+ * jump:  the program leaves the handler of a trap with a jump. Only where the GPU does every product: such a jump would leave a CPU library
+ *        in the middle of its work, and its other threads may crash then.
  * flush: "flags" in a program that flushes subnormal numbers to zero (-ffast-math). The setting stays, and only the last step, C = beta C +
  *        alpha T, follows it: the bits are those of a program without it, with 0 for each subnormal result. */
 #define _GNU_SOURCE

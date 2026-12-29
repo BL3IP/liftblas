@@ -3,7 +3,6 @@
 #include <fenv.h>
 #include <math.h>
 #include <stdatomic.h>
-#include <string.h>
 
 static atomic_ulong offloaded, failed;
 static atomic_ullong waited_ns; /* what the GPU would have saved so far, had it been started */
@@ -37,7 +36,8 @@ bool gemm_wanted(const struct gemm *g)
 struct finish { const struct gemm *g; const void *t; size_t ldt, first; int raised; };
 
 /* C = beta C + alpha T. With beta 0, C is not read: it may hold NaN or nothing at all. DGEMM adds to 0 then, as CPU libraries do: so a
- * result of 0 has no minus sign. SGEMM keeps the sign that the GPU gave it. */
+ * result of 0 has no minus sign. SGEMM keeps the sign that the GPU gave it. Do not just copy T when alpha is 1: some drivers keep
+ * subnormal numbers, and only arithmetic flushes them to zero if the program wants that. */
 #define FINISH(name, real) \
 	static void name(void *context, size_t begin, size_t end) \
 	{ \
@@ -46,9 +46,7 @@ struct finish { const struct gemm *g; const void *t; size_t ldt, first; int rais
 		for (size_t j = begin; j < end; j++) { \
 			const real *restrict t = (const real *)f->t + j * f->ldt; \
 			real *restrict c = (real *)f->g->c + (f->first + j) * f->g->ldc; \
-			if (beta == 0 && alpha == 1 && sizeof(real) == sizeof(float)) \
-				memcpy(c, t, f->g->m * sizeof(real)); \
-			else if (beta == 0) \
+			if (beta == 0) \
 				for (size_t i = 0; i < f->g->m; i++) \
 					c[i] = sizeof(real) == sizeof(float) ? alpha * t[i] : alpha * t[i] + 0; \
 			else \
