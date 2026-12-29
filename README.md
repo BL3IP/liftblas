@@ -183,7 +183,7 @@ DGEMM:
 
 </details>
 
-The raw files are in `results/`, made by `tools/measure.sh`, `tools/steady.c` (`make build/steady`), `tools/first.sh` (`make build/first`), `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns those of `measure.sh` into the long tables. All but the NumPy times were measured with commit f9564d7.
+The raw files are in `results/`, made by `tools/measure.sh`, `tools/steady.c` (`make build/steady`), `tools/first.sh` (`make build/first`), `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns those of `measure.sh` into the long tables. All but the NumPy times were measured with commit f9564d7. The library changed in one place after that: with alpha 1 and beta 0, the last step of SGEMM now computes instead of only copying, so that it follows a program that flushes subnormal numbers to zero. Both versions took turns in one process, on squares from 1536 to 8192: the old one needs 1.001 to 1.034 times as long as the new one (`results/m5max-last-step.txt`), so the tables were not measured again.
 
 ## Use
 

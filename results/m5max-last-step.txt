@@ -1,0 +1,14 @@
+# SGEMM with alpha 1 and beta 0, commit f9564d7 (before: the last step copies) against the next change of src/gemm.c (after: it computes).
+# Both versions of gemm.c in one process, on the same matrices, in the order before, after, after, before. 18 s for each shape.
+# each: products of each version. Times are medians. ratio: before / after. Last column: the ratio in blocks of four products.
+# The matrices were in use before, and the GPU was warm: so the times are not those of the tables.
+# Mesa mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64
+Apple M5 Max (G17C B1), driver 6863063
+             m x n x k     each  before ms   after ms    ratio 10%..90% of blocks
+    1536 x 1536 x 1536    10174      0.878      0.849    1.034     1.025..1.040
+    2048 x 2048 x 2048     4630      1.974      1.934    1.021     0.983..1.061
+    3072 x 3072 x 3072     1480      6.107      6.058    1.008     0.983..1.032
+    4096 x 4096 x 4096      654     13.831     13.738    1.007     0.995..1.020
+    6144 x 6144 x 6144      202     45.024     44.887    1.003     1.000..1.005
+    8192 x 8192 x 8192       88    104.082    103.996    1.001     0.998..1.003
+     8192 x 8192 x 256     1614      5.623      5.540    1.015     0.999..1.031
