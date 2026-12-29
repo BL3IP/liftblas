@@ -13,7 +13,8 @@
 
 typedef void c_sgemm(int, int, int, int, int, int, float, const void *, int, const void *, int, float, void *, int);
 typedef void c_dgemm(int, int, int, int, int, int, double, const void *, int, const void *, int, double, void *, int);
-enum { COLUMN_MAJOR = 102, PLAIN = 111, RUNS = 9, COSTS = 4, MOST_SHAPES = 32, MOST_SECONDS = 300 };
+enum { COLUMN_MAJOR = 102, PLAIN = 111, RUNS = 9, COSTS = 4, MOST_SHAPES = 32, MOST_SECONDS = 300,
+       STRIDE = 37 }; /* a prime above MOST_SHAPES reaches every shape once */
 static const double RULE = 1.1; /* the GPU gets nothing that it does not do faster by this factor */
 
 struct shape { int m, n, k; double cpu, gpu; /* s, median */ };
@@ -182,10 +183,10 @@ static bool calibrate(struct rates *r, size_t bytes, void *cpu, int largest, boo
 	for (int i = 0; i < MOST_SHAPES && shapes[i].m; i++)
 		if (shapes[i].m <= largest && shapes[i].n <= largest && shapes[i].k <= largest)
 			list[count++] = shapes[i];
-	for (int i = 0; i < count; i++) {
+	for (int i = 0; i < count; i++) { /* large and small ones mixed: the GPU gets slower while it warms up */
 		if (now() - begin > MOST_SECONDS)
 			return fputs("too slow, stopped after 300 s. Try -m with a smaller side.\n", stderr), false;
-		if (!measure(&list[i], bytes, cpu))
+		if (!measure(&list[i * STRIDE % count], bytes, cpu))
 			return fputs("a product failed on the GPU. LIFTBLAS_VERBOSE=1 tells why.\n", stderr), false;
 	}
 	if (!only_print) {

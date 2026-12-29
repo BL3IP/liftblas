@@ -18,7 +18,7 @@ PRIVATE = $(LIBDIR)/liftblas
 
 all: build/libliftblas.so build/liftblas-calibrate
 TESTED = $(TESTS) loading plugin.so libwide.so libopenblas64_test.so
-tests: build/plain/libliftblas.so build/steps build/plain/steps build/fault_loader/libvulkan.so.1 $(TESTED:%=build/single/%) $(TESTED:%=build/double/%)
+tests: build/plain/libliftblas.so build/steady build/steps build/plain/steps build/fault_loader/libvulkan.so.1 $(TESTED:%=build/single/%) $(TESTED:%=build/double/%)
 
 build/%.h: shaders/%.comp
 	@mkdir -p $(@D)
@@ -49,6 +49,8 @@ build/libliftblas.so: $(CORE:%=build/%.o) build/blas.o
 build/plain/libliftblas.so: $(CORE:%=build/plain/%.o) build/plain/blas.o
 	$(CC) -shared -pthread -Wl,-z,nodelete $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
 build/liftblas-calibrate: tools/calibrate.c $(CORE:%=build/%.o)
+	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
+build/steady: tools/steady.c $(CORE:%=build/%.o)
 	$(CC) $(FLAGS) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ -ldl -lm
 
 # The tests of the library exist twice, for SGEMM and for DGEMM.
