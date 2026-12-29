@@ -317,6 +317,9 @@ int main(int argc, char **argv)
 	/* With 8 MiB these are for one or the other size of the hardware's matrices: A in blocks of rows, and several parts of B for each. */
 	for (uint32_t planes = 13; planes <= 18 && config()->max_memory < 256 << 20; planes++, count++)
 		bad += !one_product(200, 520, 1000, UNIFORM, SPREAD, planes);
+	/* Random numbers for the shape of long k, and more rows and columns than one workgroup has. Such a sum takes the CPU a second. */
+	for (int i = 0; i < 4 && config()->max_memory >= 256 << 20; i++, count++)
+		bad += !one_product(97 + below(16), 65 + below(8), 6145 + 4600 * (size_t)i + below(50), UNIFORM, SPREAD, (const uint32_t[]){17, 8, 28, 14}[i]);
 	bad += !refusals();
 	for (; difftime(time(NULL), begin) < seconds && bad < 5; count++) {
 		const size_t steps = below(3) ? 2000000 : 200000, depth = 1 + below(below(4) ? 600 : below(2) ? 5000 : 8), rows = 1 + below(200), most = steps / depth / rows + 1;

@@ -181,6 +181,14 @@ def everything(rng):
     for name, rows in (('worst first', [apart, even]), ('worst last', [even, apart]), ('worst inside', [even, apart, even])):
         yield 'same norm, ' + name, rows, [column]
         yield 'same norm, turned, ' + name, [column], rows
+    # The same with 4 numbers in one row and 13 in the other: how many there are must also come from the worst member.
+    c = 1.2345678901234567
+    few, many = [c] * 4 + [0.0] * 9, [c] + [c / 2] * 12
+    for e in (5, 11):
+        column = [(1 + h / 7) / 3 * 2.0 ** -e if h < 4 else (1 + (h % 5) / 7) / 3 for h in range(13)]
+        for name, rows in (('few first', [few, many]), ('few last', [many, few])):
+            yield f'same norm, {name}, 2^-{e}', rows, [column]
+            yield f'same norm, turned, {name}, 2^-{e}', [column], rows
     ones = [[1.0, 2.0, 3.0], [0.5, 0.0, -1.0]]
     for x in (math.nan, math.inf, -math.inf):
         yield 'not finite', [[1.0, x, 3.0], [0.0, 1.0, 1.0]], ones

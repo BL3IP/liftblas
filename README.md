@@ -168,7 +168,7 @@ No FlexiBLAS hook is needed: programs reach FlexiBLAS through the same names.
 
 `make check` works on any Linux computer. `make check-gpu` needs the matrix units and fails if a product comes back to the CPU. The tests compare with the product in double precision over all options and random shapes, with NaN and Inf, and check that nothing outside C is written. They also cover floating-point traps and flags, threads, `fork()`, cancelled threads, products in the constructor of a library, calls while the program ends, and programs with a decimal comma.
 
-DGEMM has tests of its own: every step on the GPU against a model with integers, bit for bit; the accuracy rule on 594 difficult inputs against exact fractions; and the same bits with any number of threads and blocks. `tests/oracle.py` prints a checksum of all its results. With the seeds 1, 2 and 3 the M5 Max and lavapipe gave the same three.
+DGEMM has tests of its own: every step on the GPU against a model with integers, bit for bit; the accuracy rule on 602 difficult inputs against exact fractions; and the same bits with any number of threads and blocks. `tests/oracle.py` prints a checksum of all its results. With the seeds 1, 2 and 3 the M5 Max and lavapipe gave the same three.
 
 With a software driver such as lavapipe, 20 Vulkan functions fail on purpose, each one once at every place where it is called. `vkGetFenceStatus` and the query of the matrix shapes are not among them. **These injected faults, and forks and exits during a job, never run on a real GPU.** They abandon running jobs, which can stop the GPU (see above), and under macOS they are suspected of a kernel panic in the GPU driver. For the same reason the source does not compile for macOS.
 
