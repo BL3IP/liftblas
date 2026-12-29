@@ -67,7 +67,7 @@ TODO table.sh results/m5max-patched.txt
 
 </details>
 
-The raw files are in `results/`, made by `tools/measure.sh`, `tools/steady.c` (`make build/steady`), `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns those of `measure.sh` into the long tables. All but the NumPy times were measured with commit TODO.
+The raw files are in `results/`, made by `tools/measure.sh`, `tools/steady.c` (`make build/steady`), `tools/first.sh` (`make build/first`), `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns those of `measure.sh` into the long tables. All but the NumPy times were measured with commit TODO.
 
 ## Use
 
@@ -104,6 +104,18 @@ Installing changes nothing for programs that are started without `liftblas`. `su
 The time on both sides is estimated from m, n and k: the CPU by its best rate, the GPU by a cost per call, per byte of A and B, per byte of C, and per operation. `liftblas-calibrate` measures these numbers. It then raises a safety margin until every measured shape that goes to the GPU is at least 1.1 times faster there, with the median of 9 alternating runs and everything included. A GPU that was never measured gets nothing: Vulkan is started once to look at its name, and then not used.
 
 Starting Vulkan takes longer than many products. So the first products stay on the CPU, until the time that the GPU would have saved is as long as the start.
+
+**What the first products cost on the M5 Max**, once per program, for 200 x 200 results. Each row is what the first product of its kind took longer than a later one, in five programs. The checks with known products are included:
+
+| | shader cache of Mesa filled | without the cache |
+|---|---|---|
+| start of Vulkan | TODO | TODO |
+| first DGEMM product, normal numbers | TODO | TODO |
+| then the first with small whole numbers | TODO | TODO |
+| then the first with FP32 values | TODO | TODO |
+| then the first with k = 7000 | TODO | TODO |
+
+Mesa keeps translated shaders on disk, so the right column should only come up when a program uses them for the first time on a computer, or after an update of Mesa. The built-in numbers count 70 ms for the start of Vulkan and nothing for the shaders of DGEMM.
 
 ## How it works
 
