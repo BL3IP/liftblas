@@ -1,0 +1,73 @@
+# LiftBLAS: v0.1.0-35-gf9564d7
+# driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 9 ms
+# shader cache filled, program 1
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 7 ms
+start of Vulkan: 7.21 ms
+DGEMM, normal numbers: first 5.12 ms, later 0.50 ms
+DGEMM, whole numbers from 0 to 6: first 1.23 ms, later 0.43 ms
+DGEMM, FP32 values: first 1.58 ms, later 0.43 ms
+DGEMM, normal numbers, k = 7000: first 9.29 ms, later 1.05 ms
+# shader cache filled, program 2
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 7 ms
+start of Vulkan: 7.23 ms
+DGEMM, normal numbers: first 5.51 ms, later 0.49 ms
+DGEMM, whole numbers from 0 to 6: first 2.07 ms, later 0.41 ms
+DGEMM, FP32 values: first 1.62 ms, later 0.44 ms
+DGEMM, normal numbers, k = 7000: first 9.44 ms, later 1.02 ms
+# shader cache filled, program 3
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 8 ms
+start of Vulkan: 7.77 ms
+DGEMM, normal numbers: first 5.15 ms, later 0.48 ms
+DGEMM, whole numbers from 0 to 6: first 1.26 ms, later 0.42 ms
+DGEMM, FP32 values: first 1.59 ms, later 0.44 ms
+DGEMM, normal numbers, k = 7000: first 8.93 ms, later 1.06 ms
+# shader cache filled, program 4
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 7 ms
+start of Vulkan: 7.16 ms
+DGEMM, normal numbers: first 5.25 ms, later 0.49 ms
+DGEMM, whole numbers from 0 to 6: first 1.26 ms, later 0.42 ms
+DGEMM, FP32 values: first 1.59 ms, later 0.44 ms
+DGEMM, normal numbers, k = 7000: first 8.91 ms, later 1.02 ms
+# shader cache filled, program 5
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 7 ms
+start of Vulkan: 7.19 ms
+DGEMM, normal numbers: first 5.24 ms, later 0.49 ms
+DGEMM, whole numbers from 0 to 6: first 1.25 ms, later 0.42 ms
+DGEMM, FP32 values: first 1.58 ms, later 0.44 ms
+DGEMM, normal numbers, k = 7000: first 8.34 ms, later 1.01 ms
+# shader cache off, program 1
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 16 ms
+start of Vulkan: 15.71 ms
+DGEMM, normal numbers: first 133.41 ms, later 0.48 ms
+DGEMM, whole numbers from 0 to 6: first 45.67 ms, later 0.42 ms
+DGEMM, FP32 values: first 85.35 ms, later 0.45 ms
+DGEMM, normal numbers, k = 7000: first 118.86 ms, later 1.01 ms
+# shader cache off, program 2
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 17 ms
+start of Vulkan: 16.72 ms
+DGEMM, normal numbers: first 132.72 ms, later 0.48 ms
+DGEMM, whole numbers from 0 to 6: first 45.86 ms, later 0.43 ms
+DGEMM, FP32 values: first 85.29 ms, later 0.43 ms
+DGEMM, normal numbers, k = 7000: first 118.90 ms, later 1.05 ms
+# shader cache off, program 3
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 17 ms
+start of Vulkan: 16.62 ms
+DGEMM, normal numbers: first 133.13 ms, later 0.48 ms
+DGEMM, whole numbers from 0 to 6: first 45.67 ms, later 0.41 ms
+DGEMM, FP32 values: first 84.75 ms, later 0.45 ms
+DGEMM, normal numbers, k = 7000: first 117.23 ms, later 1.00 ms
+# shader cache off, program 4
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 17 ms
+start of Vulkan: 16.62 ms
+DGEMM, normal numbers: first 133.32 ms, later 0.46 ms
+DGEMM, whole numbers from 0 to 6: first 45.69 ms, later 0.42 ms
+DGEMM, FP32 values: first 85.04 ms, later 0.43 ms
+DGEMM, normal numbers, k = 7000: first 116.84 ms, later 1.01 ms
+# shader cache off, program 5
+liftblas: Apple M5 Max (G17C B1), driver 6863063, started in 17 ms
+start of Vulkan: 16.70 ms
+DGEMM, normal numbers: first 132.65 ms, later 0.46 ms
+DGEMM, whole numbers from 0 to 6: first 45.67 ms, later 0.41 ms
+DGEMM, FP32 values: first 84.45 ms, later 0.44 ms
+DGEMM, normal numbers, k = 7000: first 117.57 ms, later 1.03 ms

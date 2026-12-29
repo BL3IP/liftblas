@@ -1,0 +1,7 @@
+# LiftBLAS v0.1.0-35-gf9564d7, Mesa mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64
+# patched OpenBLAS: commit 177ade6fd, sha256 3be69efaa68f59b1
+DGEMM, n = 4096, GPU, 1996 products in 60 s: first 5 s 5.37 TFLOPS, last 20 s 4.50 TFLOPS with 110.5 W for the whole computer, 40.8 GFLOPS per watt
+DGEMM, n = 8192, GPU, 257 products in 60 s: first 5 s 5.57 TFLOPS, last 20 s 4.28 TFLOPS with 103.8 W for the whole computer, 41.3 GFLOPS per watt
+DGEMM, n = 4096, CPU, 318 products in 60 s: first 5 s 0.73 TFLOPS, last 20 s 0.73 TFLOPS with 47.1 W for the whole computer, 15.4 GFLOPS per watt
+SGEMM, n = 8192, GPU, 602 products in 60 s: first 5 s 13.10 TFLOPS, last 20 s 10.81 TFLOPS with 108.2 W for the whole computer, 99.9 GFLOPS per watt
+DGEMM, n = 2048, GPU, 6046 products in 25 s: first 5 s 4.44 TFLOPS, last 20 s 4.08 TFLOPS with 131.9 W for the whole computer, 30.9 GFLOPS per watt

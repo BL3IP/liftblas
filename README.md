@@ -14,19 +14,19 @@ One computer: Apple MacBook Pro (14-inch, M5 Max, 2026), kernel 7.4.0-m5dev-scal
 
 | Product | Fedora's, ms | patched, ms | GPU, ms | faster than Fedora's | faster than patched |
 |---|---|---|---|---|---|
-| 1024 x 1024 | TODO | TODO | TODO | TODO | TODO |
-| 2048 x 2048 | TODO | TODO | TODO | TODO | TODO |
-| 4096 x 4096 | TODO | TODO | TODO | TODO | TODO |
-| 8192 x 8192 | TODO | TODO | TODO | TODO | TODO |
+| 1024 x 1024 | 6.0 | 3.1 | 1.8 to 2.2 | 3.4 times | 1.4 times |
+| 2048 x 2048 | 39.0 | 24.2 | 5.1 to 5.3 | 7.3 times | 4.7 times |
+| 4096 x 4096 | 250.2 | 193.2 | 25.2 to 26.1 | 9.6 times | 7.7 times |
+| 8192 x 8192 | 2302.3 | 1533.3 | 196.5 to 199.4 | 11.7 times | 7.7 times |
 
 **SGEMM**
 
 | Product | Fedora's, ms | patched, ms | GPU, ms | faster than Fedora's | faster than patched |
 |---|---|---|---|---|---|
-| 1536 x 1536 | TODO | TODO | TODO | TODO | TODO |
-| 2048 x 2048 | TODO | TODO | TODO | TODO | TODO |
-| 4096 x 4096 | TODO | TODO | TODO | TODO | TODO |
-| 8192 x 8192 | TODO | TODO | TODO | TODO | TODO |
+| 1536 x 1536 | 6.1 | 2.8 | 1.4 to 1.6 | 3.9 times | 2.0 times |
+| 2048 x 2048 | 14.9 | 6.6 | 2.3 to 2.5 | 5.9 times | 2.9 times |
+| 4096 x 4096 | 126.4 | 52.2 | 11.9 to 12.2 | 10.3 times | 4.4 times |
+| 8192 x 8192 | 722.4 | 406.8 | 82.7 to 83.6 | 8.6 times | 4.9 times |
 
 **What goes to the GPU with the built-in numbers for the M5 Max:** square products of ordinary numbers from 1040 on in DGEMM, and from 1029 on in SGEMM, and flat ones such as 4096 x 4096 x 256. In DGEMM the GPU was faster than the patched library at 768 and 1024 too, but these stay on the CPU, for two reasons:
 
@@ -35,16 +35,16 @@ One computer: Apple MacBook Pro (14-inch, M5 Max, 2026), kernel 7.4.0-m5dev-scal
 
 `liftblas-calibrate` replaces these numbers by those of your own CPU library, with a margin of 1.1 or more. DGEMM products of 768 x 768 can then go to the GPU.
 
-**Two rates for one size:** at 2048, DGEMM on the GPU reaches TODO TFLOPS when one product follows the other, and TODO after a product on the CPU. After breaks of 8 to 200 ms it was 2.3 to 3.2 TFLOPS. The measurements after breaks come from a test build, their output is not in `results/`.
+**Two rates for one size:** at 2048, DGEMM on the GPU reaches 4.4 TFLOPS when one product follows the other, and 3.2 to 3.3 after a product on the CPU. After breaks of 8 to 200 ms it was 2.3 to 3.2 TFLOPS. The measurements after breaks come from a test build, their output is not in `results/`.
 
 **Long runs:** these rates hold for a few seconds. Then the GPU gets slower. In SGEMM its clock was seen to fall from 1620 to about 1300 MHz (that output is not in `results/`). The cause is open: a limit of power, or heat. The same product again and again for 60 seconds, power of the whole computer in the last 20 seconds:
 
 | Product | on | first 5 s, TFLOPS | last 20 s, TFLOPS | W | GFLOPS per watt |
 |---|---|---|---|---|---|
-| DGEMM 4096 x 4096 | GPU | TODO | TODO | TODO | TODO |
-| DGEMM 8192 x 8192 | GPU | TODO | TODO | TODO | TODO |
-| DGEMM 4096 x 4096 | CPU, patched | TODO | TODO | TODO | TODO |
-| SGEMM 8192 x 8192 | GPU | TODO | TODO | TODO | TODO |
+| DGEMM 4096 x 4096 | GPU | 5.37 | 4.50 | 110.5 | 40.8 |
+| DGEMM 8192 x 8192 | GPU | 5.57 | 4.28 | 103.8 | 41.3 |
+| DGEMM 4096 x 4096 | CPU, patched | 0.73 | 0.73 | 47.1 | 15.4 |
+| SGEMM 8192 x 8192 | GPU | 13.10 | 10.81 | 108.2 | 99.9 |
 
 The same in a NumPy program (`a @ b` with FP32, Fedora's BLAS, one run each, with version 0.1):
 
@@ -57,17 +57,133 @@ The same in a NumPy program (`a @ b` with FP32, Fedora's BLAS, one run each, wit
 
 <details><summary>All shapes against Fedora's OpenBLAS</summary>
 
-TODO table.sh results/m5max-fedora.txt
+model: Apple MacBook Pro (14-inch, M5 Max, 2026)  
+kernel: 7.4.0-m5dev-scaler  
+driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64  
+CPU library: openblas-openmp-0.3.34-1.fc45.aarch64, sha256 60bf5e9c5c9dfc98  
+LiftBLAS: v0.1.0-35-gf9564d7  
+
+SGEMM:
+
+| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
+|---|---|---|---|---|---|---|
+| 256 x 256 x 256 | 0.07 | 0.24 | 0.51 | 0.14 | 0.27 | CPU |
+| 512 x 512 x 512 | 0.26 | 0.20 | 1.02 | 1.33 | 1.30 | CPU |
+| 768 x 768 x 768 | 0.89 | 0.34 | 1.02 | 2.66 | 2.61 | CPU |
+| 1024 x 1024 x 1024 | 2.07 | 0.88 | 1.04 | 2.44 | 2.35 | CPU |
+| 1536 x 1536 x 1536 | 6.08 | 1.56 | 1.19 | 4.63 | 3.89 | GPU |
+| 2048 x 2048 x 2048 | 14.94 | 2.52 | 1.15 | 6.83 | 5.94 | GPU |
+| 3000 x 3000 x 3000 | 44.40 | 5.67 | 1.22 | 9.53 | 7.83 | GPU |
+| 4096 x 4096 x 4096 | 126.35 | 12.23 | 1.09 | 11.23 | 10.33 | GPU |
+| 6000 x 6000 x 6000 | 260.50 | 34.46 | 1.66 | 12.54 | 7.56 | GPU |
+| 8192 x 8192 x 8192 | 722.35 | 83.65 | 1.52 | 13.14 | 8.64 | GPU |
+| 4096 x 4096 x 128 | 4.18 | 1.58 | 1.03 | 2.72 | 2.65 | CPU |
+| 4096 x 4096 x 256 | 8.84 | 1.93 | 0.97 | 4.46 | 4.59 | GPU |
+| 4096 x 4096 x 512 | 14.15 | 2.70 | 1.21 | 6.37 | 5.24 | GPU |
+| 8192 x 8192 x 256 | 28.81 | 5.85 | 1.19 | 5.88 | 4.93 | GPU |
+| 4096 x 128 x 4096 | 4.29 | 1.48 | 1.00 | 2.90 | 2.90 | CPU |
+| 4096 x 256 x 4096 | 5.93 | 1.80 | 1.45 | 4.78 | 3.30 | GPU |
+| 4096 x 512 x 4096 | 12.51 | 2.54 | 1.37 | 6.77 | 4.93 | GPU |
+| 128 x 4096 x 4096 | 4.36 | 1.57 | 0.98 | 2.73 | 2.77 | CPU |
+| 256 x 4096 x 4096 | 7.21 | 1.83 | 1.19 | 4.70 | 3.95 | GPU |
+| 512 x 4096 x 4096 | 14.18 | 2.78 | 1.21 | 6.17 | 5.10 | GPU |
+| 16384 x 512 x 512 | 7.79 | 1.74 | 1.10 | 4.93 | 4.47 | GPU |
+| 512 x 512 x 16384 | 10.15 | 2.79 | 0.85 | 3.08 | 3.63 | GPU |
+
+DGEMM:
+
+| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
+|---|---|---|---|---|---|---|
+| 256 x 256 x 256 | 0.11 | 0.55 | 0.29 | 0.06 | 0.21 | CPU |
+| 512 x 512 x 512 | 0.76 | 0.67 | 0.35 | 0.40 | 1.14 | CPU |
+| 768 x 768 x 768 | 2.37 | 1.44 | 0.38 | 0.63 | 1.65 | CPU |
+| 1024 x 1024 x 1024 | 6.03 | 1.76 | 0.36 | 1.22 | 3.42 | CPU |
+| 1536 x 1536 x 1536 | 19.35 | 3.82 | 0.38 | 1.90 | 5.07 | GPU |
+| 2048 x 2048 x 2048 | 38.98 | 5.31 | 0.44 | 3.23 | 7.34 | GPU |
+| 3000 x 3000 x 3000 | 102.63 | 11.22 | 0.53 | 4.81 | 9.15 | GPU |
+| 4096 x 4096 x 4096 | 250.16 | 26.13 | 0.55 | 5.26 | 9.57 | GPU |
+| 6000 x 6000 x 6000 | 944.09 | 86.00 | 0.46 | 5.02 | 10.98 | GPU |
+| 8192 x 8192 x 8192 | 2302.33 | 196.54 | 0.48 | 5.59 | 11.71 | GPU |
+| 4096 x 4096 x 128 | 10.93 | 4.25 | 0.39 | 1.01 | 2.57 | CPU |
+| 4096 x 4096 x 256 | 22.91 | 5.29 | 0.38 | 1.62 | 4.33 | GPU |
+| 4096 x 4096 x 512 | 43.20 | 5.97 | 0.40 | 2.88 | 7.24 | GPU |
+| 8192 x 8192 x 256 | 61.00 | 12.11 | 0.56 | 2.84 | 5.04 | GPU |
+| 4096 x 128 x 4096 | 8.90 | 4.16 | 0.48 | 1.03 | 2.14 | CPU |
+| 4096 x 256 x 4096 | 17.17 | 4.75 | 0.50 | 1.81 | 3.61 | GPU |
+| 4096 x 512 x 4096 | 42.07 | 6.33 | 0.41 | 2.71 | 6.64 | GPU |
+| 128 x 4096 x 4096 | 11.15 | 4.34 | 0.39 | 0.99 | 2.57 | CPU |
+| 256 x 4096 x 4096 | 22.11 | 5.01 | 0.39 | 1.71 | 4.41 | GPU |
+| 512 x 4096 x 4096 | 41.73 | 6.48 | 0.41 | 2.65 | 6.44 | GPU |
+| 16384 x 512 x 512 | 21.27 | 5.31 | 0.40 | 1.62 | 4.00 | GPU |
+| 512 x 512 x 16384 | 20.10 | 5.17 | 0.43 | 1.66 | 3.89 | GPU |
 
 </details>
 
 <details><summary>All shapes against the patched OpenBLAS</summary>
 
-TODO table.sh results/m5max-patched.txt
+model: Apple MacBook Pro (14-inch, M5 Max, 2026)  
+kernel: 7.4.0-m5dev-scaler  
+driver: mesa-aurora-vulkan-drivers-27.0.0-13.fc45.aurora.aarch64  
+CPU library: OpenBLAS 0.3.34 with patches that are not in a release, sha256 3be69efaa68f59b1  
+LiftBLAS: v0.1.0-35-gf9564d7  
+
+SGEMM:
+
+| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
+|---|---|---|---|---|---|---|
+| 256 x 256 x 256 | 0.07 | 0.14 | 0.51 | 0.24 | 0.47 | CPU |
+| 512 x 512 x 512 | 0.13 | 0.20 | 2.02 | 1.34 | 0.66 | CPU |
+| 768 x 768 x 768 | 0.35 | 0.32 | 2.56 | 2.86 | 1.12 | CPU |
+| 1024 x 1024 x 1024 | 0.77 | 0.44 | 2.80 | 4.92 | 1.76 | CPU |
+| 1536 x 1536 x 1536 | 2.84 | 1.40 | 2.55 | 5.18 | 2.03 | GPU |
+| 2048 x 2048 x 2048 | 6.64 | 2.33 | 2.59 | 7.37 | 2.85 | GPU |
+| 3000 x 3000 x 3000 | 21.12 | 5.50 | 2.56 | 9.82 | 3.84 | GPU |
+| 4096 x 4096 x 4096 | 52.17 | 11.88 | 2.63 | 11.57 | 4.39 | GPU |
+| 6000 x 6000 x 6000 | 160.55 | 34.05 | 2.69 | 12.69 | 4.71 | GPU |
+| 8192 x 8192 x 8192 | 406.85 | 82.73 | 2.70 | 13.29 | 4.92 | GPU |
+| 4096 x 4096 x 128 | 1.70 | 1.53 | 2.53 | 2.81 | 1.11 | CPU |
+| 4096 x 4096 x 256 | 3.04 | 1.85 | 2.83 | 4.64 | 1.64 | GPU |
+| 4096 x 4096 x 512 | 6.08 | 2.56 | 2.83 | 6.70 | 2.37 | GPU |
+| 8192 x 8192 x 256 | 12.29 | 5.16 | 2.79 | 6.67 | 2.38 | GPU |
+| 4096 x 128 x 4096 | 1.84 | 1.30 | 2.33 | 3.30 | 1.42 | CPU |
+| 4096 x 256 x 4096 | 3.40 | 1.65 | 2.52 | 5.21 | 2.07 | GPU |
+| 4096 x 512 x 4096 | 6.36 | 2.37 | 2.70 | 7.26 | 2.69 | GPU |
+| 128 x 4096 x 4096 | 1.82 | 1.28 | 2.36 | 3.36 | 1.43 | CPU |
+| 256 x 4096 x 4096 | 3.35 | 1.63 | 2.56 | 5.28 | 2.06 | GPU |
+| 512 x 4096 x 4096 | 6.58 | 2.40 | 2.61 | 7.14 | 2.74 | GPU |
+| 16384 x 512 x 512 | 3.20 | 1.61 | 2.69 | 5.33 | 1.98 | GPU |
+| 512 x 512 x 16384 | 4.19 | 2.20 | 2.05 | 3.90 | 1.90 | GPU |
+
+DGEMM:
+
+| m x n x k | CPU, ms | GPU, ms | CPU, TFLOPS | GPU, TFLOPS | GPU is faster by | default |
+|---|---|---|---|---|---|---|
+| 256 x 256 x 256 | 0.07 | 0.52 | 0.47 | 0.06 | 0.14 | CPU |
+| 512 x 512 x 512 | 0.43 | 0.64 | 0.62 | 0.42 | 0.67 | CPU |
+| 768 x 768 x 768 | 1.34 | 1.01 | 0.68 | 0.90 | 1.33 | CPU |
+| 1024 x 1024 x 1024 | 3.06 | 2.22 | 0.70 | 0.97 | 1.38 | CPU |
+| 1536 x 1536 x 1536 | 9.90 | 3.41 | 0.73 | 2.13 | 2.90 | GPU |
+| 2048 x 2048 x 2048 | 24.25 | 5.14 | 0.71 | 3.34 | 4.72 | GPU |
+| 3000 x 3000 x 3000 | 71.95 | 10.92 | 0.75 | 4.94 | 6.59 | GPU |
+| 4096 x 4096 x 4096 | 193.23 | 25.20 | 0.71 | 5.45 | 7.67 | GPU |
+| 6000 x 6000 x 6000 | 601.44 | 85.40 | 0.72 | 5.06 | 7.04 | GPU |
+| 8192 x 8192 x 8192 | 1533.28 | 199.41 | 0.72 | 5.51 | 7.69 | GPU |
+| 4096 x 4096 x 128 | 5.60 | 4.07 | 0.77 | 1.05 | 1.38 | CPU |
+| 4096 x 4096 x 256 | 11.10 | 4.55 | 0.77 | 1.89 | 2.44 | GPU |
+| 4096 x 4096 x 512 | 22.44 | 5.88 | 0.77 | 2.92 | 3.82 | GPU |
+| 8192 x 8192 x 256 | 44.61 | 11.94 | 0.77 | 2.88 | 3.74 | GPU |
+| 4096 x 128 x 4096 | 6.28 | 3.88 | 0.68 | 1.11 | 1.62 | CPU |
+| 4096 x 256 x 4096 | 12.31 | 3.95 | 0.70 | 2.17 | 3.12 | GPU |
+| 4096 x 512 x 4096 | 25.14 | 5.95 | 0.68 | 2.89 | 4.22 | GPU |
+| 128 x 4096 x 4096 | 6.57 | 4.14 | 0.65 | 1.04 | 1.59 | CPU |
+| 256 x 4096 x 4096 | 12.28 | 4.82 | 0.70 | 1.78 | 2.55 | GPU |
+| 512 x 4096 x 4096 | 24.18 | 6.18 | 0.71 | 2.78 | 3.91 | GPU |
+| 16384 x 512 x 512 | 11.80 | 4.45 | 0.73 | 1.93 | 2.65 | GPU |
+| 512 x 512 x 16384 | 16.07 | 4.91 | 0.54 | 1.75 | 3.27 | GPU |
 
 </details>
 
-The raw files are in `results/`, made by `tools/measure.sh`, `tools/steady.c` (`make build/steady`), `tools/first.sh` (`make build/first`), `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns those of `measure.sh` into the long tables. All but the NumPy times were measured with commit TODO.
+The raw files are in `results/`, made by `tools/measure.sh`, `tools/steady.c` (`make build/steady`), `tools/first.sh` (`make build/first`), `tools/numpy_time.py` and `tools/numpy_turns.sh`. `tools/table.sh` turns those of `measure.sh` into the long tables. All but the NumPy times were measured with commit f9564d7.
 
 ## Use
 
@@ -109,11 +225,11 @@ Starting Vulkan takes longer than many products. So the first products stay on t
 
 | | shader cache of Mesa filled | without the cache |
 |---|---|---|
-| start of Vulkan | TODO | TODO |
-| first DGEMM product, normal numbers | TODO | TODO |
-| then the first with small whole numbers | TODO | TODO |
-| then the first with FP32 values | TODO | TODO |
-| then the first with k = 7000 | TODO | TODO |
+| start of Vulkan | 7.2 to 7.8 ms | 15.7 to 16.7 ms |
+| first DGEMM product, normal numbers | 4.6 to 5.0 ms | 132 to 133 ms |
+| then the first with small whole numbers | 0.8 to 1.7 ms | 45 ms |
+| then the first with FP32 values | 1.1 to 1.2 ms | 84 to 85 ms |
+| then the first with k = 7000 | 7.3 to 8.4 ms | 116 to 118 ms |
 
 Mesa keeps translated shaders on disk, so the right column should only come up when a program uses them for the first time on a computer, or after an update of Mesa. The built-in numbers count 70 ms for the start of Vulkan and nothing for the shaders of DGEMM.
 
@@ -121,7 +237,7 @@ Mesa keeps translated shaders on disk, so the right column should only come up w
 
 1. A and B are made visible to the GPU without a copy, if the driver allows it. If not, for example for a file that is mapped read-only, they are copied.
 2. One shader packs op(A) and op(B) into panels in GPU memory. It covers all transposes, both storage orders and all leading dimensions.
-3. A second shader multiplies the panels with the matrix units. Work is submitted in pieces of about 10 ms, because the desktop uses the same GPU. On the M5 Max, 3 of 663 pieces took 11 to 16 ms by the GPU's own clock, all others 11 ms or less. That came from a test build whose output is not in `results/`. In the runs of the tables the CPU timed the longest piece at TODO ms.
+3. A second shader multiplies the panels with the matrix units. Work is submitted in pieces of about 10 ms, because the desktop uses the same GPU. On the M5 Max, 3 of 663 pieces took 11 to 16 ms by the GPU's own clock, all others 11 ms or less. That came from a test build whose output is not in `results/`. In the runs of the tables the CPU timed the longest piece at 13.8 and 20.3 ms.
 4. The result lands in memory of LiftBLAS. When all of it is there, CPU threads compute C = beta C + alpha T.
 
 **The GPU never writes into memory of the program.** After any failure (no memory, lost device, timeout) C is unchanged and the CPU does the product. If the result does not fit into the memory limit, C is written in blocks of whole columns, each one after its part is complete. The CPU then does only the columns that are left.
