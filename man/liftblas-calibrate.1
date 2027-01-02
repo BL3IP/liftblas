@@ -1,0 +1,57 @@
+.\" SPDX-License-Identifier: BSD-3-Clause
+.TH LIFTBLAS-CALIBRATE 1 2027-01-02 "LiftBLAS 0.2.1" "User Commands"
+.SH NAME
+liftblas-calibrate \- measure which matrix products are faster on the GPU
+.SH SYNOPSIS
+.B liftblas-calibrate
+.RB [ \-l
+.IR LIBRARY ]
+.RB [ \-n ]
+.RB [ \-m
+.IR LARGEST ]
+.SH DESCRIPTION
+.B liftblas-calibrate
+times matrix products of many shapes with the CPU library and on the GPU, in turns.
+It writes a profile, from which
+.BR liftblas (1)
+decides where each product runs.
+A shape goes to the GPU only if it was at least 1.1 times faster there.
+.PP
+Let the computer do nothing else meanwhile.
+It stops with a message when 300 seconds have passed since its start.
+.PP
+Run it again after a change of the CPU library.
+Also run it again when the version number of the Vulkan driver changes, for example with a new version of Mesa:
+a profile is valid only for the GPU and the driver version that it was measured with, and until then everything stays on the CPU.
+.B LIFTBLAS_VERBOSE=1
+says so.
+.SH OPTIONS
+.TP
+.BI \-l " LIBRARY"
+The CPU library to measure.
+It should be the one that your programs use.
+Default: the first of FlexiBLAS, OpenBLAS and libblas that is found.
+.TP
+.B \-n
+Only measure and print, with the decisions of the profile in use.
+Nothing is written.
+.TP
+.BI \-m " LARGEST"
+Leave out shapes with a side above this, which must be 256 or more.
+.SH FILES
+.TP
+.I ~/.cache/liftblas/profile
+The profile.
+Without it, the built-in numbers for the Apple M5 Max are used, and any other GPU gets nothing.
+.BR liftblas (1)
+describes how to choose another place.
+.SH EXIT STATUS
+0 if everything that the GPU can do was measured and, without
+.BR \-n ,
+the profile was written.
+1 if not, and with
+.B \-n
+also if a shape goes to the GPU that is not at least 1.1 times faster there.
+2 after a wrong option.
+.SH SEE ALSO
+.BR liftblas (1)

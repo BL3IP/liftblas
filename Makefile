@@ -2,11 +2,12 @@
 # make            the library, the command and the calibration tool in build/
 # make check      tests without a GPU that has matrix units: CPU only, and an ordinary shader on any Vulkan device
 # make check-gpu  the same tests on the matrix units
-# make install    PREFIX, LIBDIR and DESTDIR as usual. make uninstall takes everything away again.
+# make install    PREFIX, LIBDIR, MANDIR and DESTDIR as usual. make uninstall takes everything away again.
 CC ?= cc
 CFLAGS ?= -O3 -g
 PREFIX ?= /usr/local
 LIBDIR ?= $(PREFIX)/lib
+MANDIR ?= $(PREFIX)/share/man
 BLAS ?= -lopenblas
 GLSLANG ?= $(shell command -v glslangValidator || command -v glslang)
 
@@ -100,8 +101,10 @@ install: all
 	sed 's|@PRIVATE@|$(PRIVATE)|' tools/liftblas.in > $(DESTDIR)$(PREFIX)/bin/liftblas
 	chmod 755 $(DESTDIR)$(PREFIX)/bin/liftblas
 	install -Dm755 build/liftblas-calibrate $(DESTDIR)$(PREFIX)/bin/liftblas-calibrate
+	install -Dm644 -t $(DESTDIR)$(MANDIR)/man1 man/liftblas.1 man/liftblas-calibrate.1
 uninstall:
 	rm -f $(DESTDIR)$(PRIVATE)/libliftblas.so $(DESTDIR)$(PREFIX)/bin/liftblas $(DESTDIR)$(PREFIX)/bin/liftblas-calibrate
+	rm -f $(DESTDIR)$(MANDIR)/man1/liftblas.1 $(DESTDIR)$(MANDIR)/man1/liftblas-calibrate.1
 	rmdir $(DESTDIR)$(PRIVATE) 2>/dev/null || true
 clean:
 	rm -rf build

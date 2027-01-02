@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.1
+
+The library is the same as in 0.2.0.
+
+- Manual pages for `liftblas` and `liftblas-calibrate`.
+- The Fedora package runs the tests that need no GPU while it is built, and no longer offers its private library to other packages.
+- README: Aurora's kernels from 7.4.0-aurora29 on have the fix for the GPU that stopped after a program was killed. And a profile is valid only for the version of Mesa that it was measured with.
+
 ## 0.2.0
 
 - **DGEMM on the GPU**, on GPUs without FP64 too. Every entry of the product keeps a promise about its error, or the CPU library does the product. See "How DGEMM works" in the README. SGEMM works as before.

@@ -1,0 +1,101 @@
+.\" SPDX-License-Identifier: BSD-3-Clause
+.TH LIFTBLAS 1 2027-01-02 "LiftBLAS 0.2.1" "User Commands"
+.SH NAME
+liftblas \- run one program with its large matrix products on the GPU
+.SH SYNOPSIS
+.B liftblas
+.I COMMAND
+.RI [ ARGUMENTS ]
+.SH DESCRIPTION
+.B liftblas
+starts
+.I COMMAND
+with the LiftBLAS library in front of its CPU BLAS.
+Large matrix products (SGEMM and DGEMM) then run on a GPU with Vulkan cooperative matrices, if they are expected to be faster there.
+All other calls, and every product that the GPU cannot do, go to the CPU library as before.
+.PP
+The program is not changed, and nothing changes for programs that are started without
+.BR liftblas .
+.PP
+A GPU that was never measured gets nothing.
+There are built-in numbers for the Apple M5 Max.
+On every other GPU, run
+.BR liftblas-calibrate (1)
+first.
+.SH ENVIRONMENT
+.TP
+.B LIFTBLAS
+.B auto
+(default),
+.BR off ,
+or
+.BR force :
+every valid product goes to the GPU, for tests.
+.TP
+.B LIFTBLAS_VERBOSE
+.BR 1 :
+a summary at the end, and the reason if the GPU is not used.
+.BR 2 :
+also one line for each product.
+Default: silent.
+.TP
+.B LIFTBLAS_MIN_SIZE
+Products with a cube root of m n k below this stay on the CPU.
+.TP
+.B LIFTBLAS_MAX_MEMORY
+GPU memory that LiftBLAS may own, in MiB.
+Default: 1024.
+.TP
+.B LIFTBLAS_TIMEOUT
+Longest wait for one job, and for the product of another thread, in milliseconds.
+Default: 10000.
+.TP
+.B LIFTBLAS_PROFILE
+Another place for the profile.
+.PP
+.BR OPENBLAS_NUM_THREADS ,
+.B OMP_NUM_THREADS
+and the CPU affinity also limit the CPU threads of LiftBLAS.
+.SH FILES
+.TP
+.I ~/.cache/liftblas/profile
+What
+.BR liftblas-calibrate (1)
+measured on this computer.
+If
+.B XDG_CACHE_HOME
+is set, the file is in
+.I $XDG_CACHE_HOME/liftblas
+instead.
+.SH EXIT STATUS
+That of
+.IR COMMAND .
+2 without a command, and 1 if the library is missing.
+.SH NOTES
+The last digits of a product can differ from those of the CPU library, as they do between two CPU libraries.
+.PP
+A child made with
+.BR fork (2)
+after the first product on the GPU must end with
+.BR _exit (2)
+or
+.BR execve (2).
+A normal
+.BR exit (3)
+can hang in the Vulkan driver.
+.PP
+BLAS that is linked statically into the program, or found with
+.BR dlsym (3),
+is not replaced.
+.SH EXAMPLES
+.nf
+liftblas python3 my_program.py
+LIFTBLAS_VERBOSE=1 liftblas python3 my_program.py
+.fi
+.SH SEE ALSO
+.BR liftblas-calibrate (1)
+.PP
+.UR https://github.com/BL3IP/liftblas
+The README
+.UE
+explains how it works, with all measurements and limits.
